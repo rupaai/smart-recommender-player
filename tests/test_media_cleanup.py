@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from services.media_cleanup import MediaCleanup, delete_files, parse_date, pick, settings  # noqa: E402
+from services.media_cleanup import MediaCleanup, delete_files, parse_date, pick, settings, whole_shows  # noqa: E402
 
 failures = []
 
@@ -46,7 +46,11 @@ def ids(chosen):
 print("dates and settings")
 check("Jellyfin's 7-digit fractions are read", parse_date("2026-10-13T20:00:00.1234567Z") is not None)
 check("a missing date is None", parse_date(None) is None and parse_date("nonsense") is None)
-check("off unless switched on, dry run by default", settings({}) == {"enabled": False, "days": 7.0, "dry_run": True, "watched_by": "all"})
+check("off unless switched on, dry run by default", settings({}) == {"enabled": False, "days": 7.0, "dry_run": True, "watched_by": "all",
+                                                                   "shows": "whole_show"})
+check("shows: each_episode can be chosen, anything else is whole_show",
+      settings({"media_cleanup": {"shows": "Each_Episode"}})["shows"] == "each_episode"
+      and settings({"media_cleanup": {"shows": "x"}})["shows"] == "whole_show")
 check("days below 1 are raised to 1", settings({"media_cleanup": {"days_after_watched": 0}})["days"] == 1.0)
 
 print("choosing")
@@ -90,6 +94,34 @@ check("both watched: counted from the later one",
       pick([[item("a", 30)], [item("a", 3)]], set(), NOW, 7, None, "any") == [])
 check("someone part way through: kept", pick([[item("a", 30)]], set(), NOW, 7, None, "any", {"a"}) == [])
 check("a favourite of the one who didn't watch it: kept", pick([[item("a", 30)]], {"a"}, NOW, 7, None, "any") == [])
+
+print("shows go whole")
+
+
+def ep(item_id, series="s1", path=None, location=None):
+    out = {"Id": item_id, "Type": "Episode", "SeriesId": series, "Path": path or f"/media/Shows/{item_id}.mkv"}
+    if location:
+        out["LocationType"] = location
+    return out
+
+
+picked = pick([[item("e1", 30, kind="Episode", series="s1"), item("e2", 30, kind="Episode", series="s1"),
+                item("m", 30)]], set(), NOW, 7)
+kept = {}
+left = whole_shows(picked, [ep("e1"), ep("e2"), ep("e3")], kept)
+check("one episode of the show still unwatched: the watched ones stay, the movie goes",
+      ids(left) == ["m"] and kept == {"show_not_finished": 2}, (left, kept))
+check("every episode on the server watched: the whole show goes",
+      ids(whole_shows(picked, [ep("e1"), ep("e2")])) == ["e1", "e2", "m"])
+check("episodes Jellyfin only lists (no file, Virtual) don't hold a show back",
+      ids(whole_shows(picked, [ep("e1"), ep("e2"), ep("e9", location="Virtual"), {"Id": "e8", "SeriesId": "s1", "Path": ""}]))
+      == ["e1", "e2", "m"])
+check("another show's unwatched episode doesn't hold this one back",
+      ids(whole_shows(picked, [ep("e1"), ep("e2"), ep("x1", series="s2")])) == ["e1", "e2", "m"])
+picked = pick([[item("e1", 30, kind="Episode", series="s1"), item("e2", 3, kind="Episode", series="s1")]],
+              set(), NOW, 7)
+check("the last episode was watched 3 days ago: the whole show stays",
+      whole_shows(picked, [ep("e1"), ep("e2")]) == [])
 
 print("deleting files")
 root = tempfile.mkdtemp()
@@ -139,8 +171,10 @@ class FakePlayback:
 
     def _request(self, method, path, params=None):
         uid = path.split("/")[2]
-        if params["Filters"] in ("IsFavorite", "IsResumable"):
+        if params.get("Filters") in ("IsFavorite", "IsResumable"):
             return {"Items": self.extra.get((uid, params["Filters"]), [])}
+        if not params.get("Filters"):                 # every episode on the server
+            return {"Items": self.extra.get("all_episodes", [])}
         return {"Items": self.played.get(uid, [])}
 
 
@@ -229,6 +263,34 @@ fav = {("u2", "IsFavorite"): [item("b", None, path=film, played=False)]}
 job = MediaCleanup(any_cfg, FakePlayback({"u1": [item("b", 10, path=film)]}, fav), lambda: ["u1", "u2"],
                    WatchlistDB(False), [movies, shows], lambda: None)
 check("any: the other person's favourite movie: kept", job.run_once(NOW)["items"] == [])
+
+
+print("a full run with a show")
+season = os.path.join(shows, "Show (2019)", "Season 01")
+os.makedirs(season, exist_ok=True)
+e1, e2 = os.path.join(season, "Show - S01E01.mkv"), os.path.join(season, "Show - S01E02.mkv")
+for f in (e1, e2):
+    open(f, "w").close()
+watched = {"u1": [item("e1", 30, path=e1, kind="Episode", series="s1")]}
+on_server = {"all_episodes": [ep("e1", path=e1), ep("e2", path=e2)]}
+real = {"media_cleanup": {"enabled": True, "days_after_watched": 7, "dry_run": False, "watched_by": "any"}}
+job = MediaCleanup(real, FakePlayback(watched, on_server), lambda: ["u1", "u2"], FakeDB(), [movies, shows],
+                   lambda: None)
+rep = job.run_once(NOW)
+check("watched S01E01, S01E02 still to watch: nothing deleted",
+      rep["items"] == [] and os.path.exists(e1) and rep["kept"] == {"show_not_finished": 1}, rep)
+check("the report says why", rep["kept_text"] == "1 episodes of a show not finished yet", rep["kept_text"])
+check("the admin page sees the rule", job.public()["shows"] == "whole_show")
+real["media_cleanup"]["shows"] = "each_episode"
+rep = job.run_once(NOW)
+check("each_episode: the watched episode goes on its own", len(rep["items"]) == 1 and not os.path.exists(e1)
+      and os.path.exists(e2), rep)
+open(e1, "w").close()
+real["media_cleanup"]["shows"] = "whole_show"
+watched["u1"].append(item("e2", 10, path=e2, kind="Episode", series="s1"))
+rep = job.run_once(NOW)
+check("both episodes watched over 7 days ago: the whole show goes",
+      len(rep["items"]) == 2 and not os.path.exists(os.path.join(shows, "Show (2019)")), rep)
 
 
 class Down(FakePlayback):

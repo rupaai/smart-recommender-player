@@ -123,6 +123,7 @@ media_cleanup:
   days_after_watched: 7
   watched_by: any
   dry_run: false
+  shows: whole_show     # a show's episodes go only once every episode on the server is watched (each_episode = one by one)
 
 # New episodes that download by themselves, one at a time in order (services/nl_auto_episodes.py).
 auto_episodes:

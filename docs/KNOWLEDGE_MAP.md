@@ -140,7 +140,8 @@ flowchart LR
 - **Settings:** `torrent:` (download folder, `max_media_gb`, `min_free_gb`, ports), `torrent_ranking:` (quality points, size bands; `best_pick:` decent seeders for the one-tap copy). Prowlarr address and key are env/secrets.
 - **Best pick** (the copy one-tap Download takes on New & popular, Today's picks and new episodes by themselves): `best_pick_order()` in `services/torrent_ranking.py`, used by `NewEpisodes.copies()` in `services/nl_new_episodes.py`. Best quality with decent seeders, bigger file first within a quality.
 - **Pages:** Get it (below) in the player app; the old Download tab in `static/app.js`; `static/nl/downloads.js` (phone and TV).
-- **Tests:** `tests/test_ranking.py`, `tests/test_disk_guard.py`, `tests/test_download_resume.py`, `tests/test_nl_downloads.py`.
+- **Shows with the same name** (Scrubs 2001 and the 2026 revival) **and episodes got one by one:** a download is filed on the show it was started for (`media_item_id` passed to `organize_media_files` and `register_source_file`), so every episode lands in one season of one show. Show folders are `Show (Year) [tmdbid-N]` (`_show_folder_name`), so Jellyfin picks the exact TMDB show; a show that already has a folder keeps it. A download from the old Download tab finds its show by name and the year in the release name (`_release_year`, `_find_title_item` in `database.py`). Copies naming another year are dropped, and when an older show has the same name a copy must name the year (`copy_matches`, `NewEpisodes.older_namesake` in `services/nl_new_episodes.py`). At start-up `relink_show_files_by_folder` moves files that sit on the wrong same-named show back to the one their folder names.
+- **Tests:** `tests/test_ranking.py`, `tests/test_disk_guard.py`, `tests/test_download_resume.py`, `tests/test_nl_downloads.py`, `tests/test_show_year_match.py`, `tests/test_organizer.py`.
 
 ## Get it (search a title, all seasons on one page, choose a copy)
 
@@ -216,8 +217,8 @@ Guide: [guides/playback.md](guides/playback.md).
 
 ## Watched cleanup
 
-- **What:** once a day, deletes a film or episode watched over N days ago: by everyone (`watched_by: all`) or by either of you (`watched_by: any`, mars). Keeps favourites, anything part way through and anything on a watchlist. `dry_run: true` only lists. The admin page (`/nl/admin`, `static/nl/admin.js`) shows the last run and why the other watched titles were kept (`KEPT_REASONS` in the same file).
-- **Files:** `services/media_cleanup.py`. Setting `media_cleanup:` in `homelab/config.yaml` (`watched_by`, `days_after_watched`, `dry_run`).
+- **What:** once a day, deletes a film or episode watched over N days ago: by everyone (`watched_by: all`) or by either of you (`watched_by: any`, mars). Shows go whole (`shows: whole_show`): a show's episodes only go once every episode of it on the server is watched (`whole_shows` in the same file); `shows: each_episode` deletes them one by one. Keeps favourites, anything part way through and anything on a watchlist. `dry_run: true` only lists. The admin page (`/nl/admin`, `static/nl/admin.js`) shows the last run and why the other watched titles were kept (`KEPT_REASONS` in the same file).
+- **Files:** `services/media_cleanup.py`. Setting `media_cleanup:` in `homelab/config.yaml` (`watched_by`, `days_after_watched`, `dry_run`, `shows`).
 - **Tests:** `tests/test_media_cleanup.py`.
 
 ## IMDb and Rotten Tomatoes scores
@@ -287,6 +288,7 @@ Guide: [guides/training.md](guides/training.md).
 | change how many OMDb lookups a day | `title_scores.omdb_per_day` in `homelab/config.yaml` (free key: 1,000) |
 | turn real watched cleanup on or off | `media_cleanup.dry_run` in `homelab/config.yaml` |
 | clean up what only one of us watched | `media_cleanup.watched_by: any` (`all` = both of us) |
+| delete a show's episodes one by one instead of once the whole show is watched | `media_cleanup.shows: each_episode` (`whole_show` = default) |
 | change "Best match" download ranking | `torrent_ranking:` in the config |
 | change how many seeders the one-tap "best pick" copy needs | `torrent_ranking.best_pick` (`min_seeders`, `per_gb`) in the config |
 | change which new episodes and popular shows are listed | `new_episodes:` in `config.yaml` |
