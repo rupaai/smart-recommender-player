@@ -1114,10 +1114,12 @@ class DatabaseManager:
         episode_number: Optional[int] = None,
         file_size: int = 0,
         source_type: str = "local",
+        media_item_id: Optional[int] = None,
     ) -> Tuple[bool, int]:
         """
         Registers a media file. If file_path already exists, skips.
-        Associates the file with an existing canonical media_item or creates a new stub.
+        Attaches the file to `media_item_id` when given, else to the catalogue item
+        with this title and year (see `_find_title_item`), else to a new stub.
         Returns (is_new, source_id).
         """
         with self.get_connection() as conn:
@@ -1129,34 +1131,19 @@ class DatabaseManager:
             if row:
                 return False, row["id"]
 
-            # Find matching existing media_item
-            if media_type == "tv":
-                # For TV, group all episodes under the same show title
-                cursor.execute(
-                    "SELECT id FROM media_items WHERE LOWER(title) = LOWER(?) AND media_type = 'tv' LIMIT 1;",
-                    (parsed_title,),
-                )
+            # The download already knows its catalogue item (Get it, New & popular,
+            # a linked Download): use it, so every episode lands on that show even
+            # when an older show has the same name (Scrubs 2001 vs Scrubs 2026).
+            known = None
+            if media_item_id:
+                cursor.execute("SELECT id FROM media_items WHERE id = ?;", (int(media_item_id),))
+                known = cursor.fetchone()
+            if known:
+                media_item_id = known["id"]
             else:
-                # For movie, match title and optional year
-                if parsed_year:
-                    cursor.execute(
-                        """
-                        SELECT id FROM media_items 
-                        WHERE LOWER(title) = LOWER(?) AND release_year = ? AND media_type = 'movie' 
-                        LIMIT 1;
-                        """,
-                        (parsed_title, parsed_year),
-                    )
-                else:
-                    cursor.execute(
-                        "SELECT id FROM media_items WHERE LOWER(title) = LOWER(?) AND media_type = 'movie' LIMIT 1;",
-                        (parsed_title,),
-                    )
+                media_item_id = self._find_title_item(cursor, parsed_title, media_type, parsed_year)
 
-            item_row = cursor.fetchone()
-            if item_row:
-                media_item_id = item_row["id"]
-            else:
+            if not media_item_id:
                 # Insert stub media_item awaiting enrichment
                 cursor.execute(
                     """
@@ -4229,24 +4216,93 @@ class DatabaseManager:
         release_year: Optional[int] = None,
         media_type: str = "movie",
     ) -> int:
-        """Finds or creates a media item stub, returning its ID."""
+        """Finds the catalogue item with this title (and year, when known), or creates a stub.
+
+        A year from the release name picks the right one of two same-named titles
+        (Scrubs 2001 vs Scrubs 2026); see `_find_title_item`.
+        """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            if release_year:
-                cursor.execute(
-                    "SELECT id FROM media_items WHERE LOWER(title) = LOWER(?) AND release_year = ? AND media_type = ? LIMIT 1;",
-                    (title, release_year, media_type),
-                )
-            else:
-                cursor.execute(
-                    "SELECT id FROM media_items WHERE LOWER(title) = LOWER(?) AND media_type = ? LIMIT 1;",
-                    (title, media_type),
-                )
-            row = cursor.fetchone()
-            if row:
-                return row["id"]
+            found = self._find_title_item(cursor, title, media_type, release_year)
+            if found:
+                return found
             cursor.execute(
                 "INSERT INTO media_items (media_type, title, release_year) VALUES (?, ?, ?);",
                 (media_type, title, release_year),
             )
             return cursor.lastrowid
+
+    @staticmethod
+    def _find_title_item(cursor, title: str, media_type: str, year: Optional[int]) -> Optional[int]:
+        """The catalogue item a release named `title` (and `year`) belongs to, or None.
+
+        With a year: the same year, else one year either side (TMDB and the release
+        can be a year apart); never another year, so "Scrubs 2026" does not land on
+        Scrubs (2001). A show stub with no year at all (made before years were kept)
+        still counts. Without a year: the item that already has files (so episodes
+        downloaded one by one stay together), then one with TMDB data, then the
+        oldest (a release without a year is usually the original show).
+        """
+        order = (
+            " ORDER BY EXISTS(SELECT 1 FROM media_sources ms WHERE ms.media_item_id = media_items.id) DESC,"
+            " (tmdb_id IS NOT NULL) DESC, COALESCE(release_year, 9999), id LIMIT 1;"
+        )
+        base = "SELECT id FROM media_items WHERE LOWER(title) = LOWER(?) AND media_type = ?"
+        if year:
+            tries = [
+                (base + " AND release_year = ?", (title, media_type, int(year))),
+                (base + " AND ABS(release_year - ?) <= 1", (title, media_type, int(year))),
+            ]
+            if media_type == "tv":
+                tries.append((base + " AND release_year IS NULL AND tmdb_id IS NULL", (title, media_type)))
+        else:
+            tries = [(base, (title, media_type))]
+        for sql, args in tries:
+            cursor.execute(sql + order, args)
+            row = cursor.fetchone()
+            if row:
+                return row["id"]
+        return None
+
+    def relink_show_files_by_folder(self) -> int:
+        """Moves show files that sit on the wrong same-named show back to the right one.
+
+        The folder says which show a file is: "Scrubs (2026)/Season 01/..." or
+        "Scrubs (2026) [tmdbid-123]/...". Before 2026-12 every episode was attached
+        to the first show with that title, so a revival's episodes showed the
+        original show's details. Safe to run at every start: it only moves a file
+        when the folder's TMDB id or year points at another catalogue item.
+        Returns how many files moved.
+        """
+        folder_re = re.compile(r"^(.+?) \((\d{4})\)(?: \[tmdbid-(\d+)\])?$")
+        moved = 0
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            rows = cursor.execute(
+                "SELECT ms.id, ms.file_path, ms.media_item_id, mi.release_year, mi.tmdb_id"
+                " FROM media_sources ms JOIN media_items mi ON mi.id = ms.media_item_id"
+                " WHERE mi.media_type = 'tv' AND ms.file_path IS NOT NULL;"
+            ).fetchall()
+            for row in rows:
+                parts = os.path.normpath(row["file_path"]).split(os.sep)
+                if len(parts) < 3 or not parts[-2].lower().startswith("season"):
+                    continue
+                m = folder_re.match(parts[-3])
+                if not m:
+                    continue
+                title, year, tmdb = m.group(1), int(m.group(2)), m.group(3)
+                target = None
+                if tmdb:
+                    if row["tmdb_id"] is not None and str(row["tmdb_id"]) == tmdb:
+                        continue
+                    cursor.execute(
+                        "SELECT id FROM media_items WHERE media_type = 'tv' AND tmdb_id = ? LIMIT 1;", (int(tmdb),)
+                    )
+                    hit = cursor.fetchone()
+                    target = hit["id"] if hit else None
+                elif row["release_year"] and abs(int(row["release_year"]) - year) > 1:
+                    target = self._find_title_item(cursor, title, "tv", year)
+                if target and target != row["media_item_id"]:
+                    cursor.execute("UPDATE media_sources SET media_item_id = ? WHERE id = ?;", (target, row["id"]))
+                    moved += 1
+        return moved

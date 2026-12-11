@@ -217,6 +217,60 @@ def _clean_release_title(name: str) -> str:
 
 
 
+def _release_year(name: str) -> Optional[int]:
+    """The year a release name gives after the title, or None.
+
+    "Scrubs.2026.S01E03.1080p.WEB"       -> 2026 (the 2026 revival, not the 2001 show)
+    "Scrubs (2026) S01E01"               -> 2026
+    "They.Live.1988.REMASTERED.1080p"    -> 1988
+    "Scrubs.S01E03.720p"                 -> None
+    "1923.S01E01.1080p"                  -> None (the year is the title)
+
+    Only years before the episode tag and the first quality/codec word count, and
+    only after at least one title word. With two years in a row the last wins.
+    """
+    stem = os.path.splitext(os.path.basename(name))[0]
+    stem = re.sub(r"[._()\[\]]+", " ", stem)
+    m = re.search(r"(?i)(?<!\d)s\d{1,2}e\d{1,3}", stem)
+    if not m:
+        m = re.search(r"(?i)(?<!\d)\d{1,2}x\d{1,2}", stem)
+    if m:
+        stem = stem[: m.start()]
+    seen_word = False
+    year: Optional[int] = None
+    for tok in stem.split():
+        low = tok.lower().strip("-")
+        if re.fullmatch(r"(19|20)\d\d", low):
+            if seen_word:
+                year = int(low)
+            else:
+                seen_word = True  # the title itself is a year ("1923")
+            continue
+        if year is not None or low in _RELEASE_NOISE_TOKENS:
+            break
+        if re.match(r"^[a-z0-9]", low):
+            seen_word = True
+    return year
+
+
+def _show_folder_name(tv_target: str, clean_title: str, year: Optional[int], tmdb_id: Optional[int]) -> str:
+    """The show's folder under the TV library.
+
+    New shows get "Show (Year) [tmdbid-N]" so Jellyfin picks the exact TMDB show,
+    not an older one with the same name (Jellyfin reads the id from the folder
+    name). A show that already has a folder keeps it, so its seasons stay in one
+    place in Jellyfin.
+    """
+    plain = f"{clean_title} ({year})" if year else clean_title
+    if not tmdb_id:
+        return plain
+    tagged = f"{plain} [tmdbid-{int(tmdb_id)}]"
+    for name in (tagged, plain):
+        if os.path.isdir(os.path.join(tv_target, name)):
+            return name
+    return tagged
+
+
 def _remove_dir_tree_if_empty(path: str) -> bool:
     """Recursively removes empty directories bottom-up starting at path.
 
@@ -745,14 +799,20 @@ def organize_media_files(
     db: Any = None,
     issues: Optional[List[str]] = None,
     copy_suffix: Optional[str] = None,
+    media_item_id: Optional[int] = None,
+    tmdb_id: Optional[int] = None,
 ) -> List[str]:
     """Pure filesystem organizer for the Jellyfin directory layout.
 
     Movies: <movie_target>/<Title> (<Year>)/<Title> (<Year>).<ext> with each
             subtitle copied beside it as <Title> (<Year>).<lang>[.flags].<ext>
-    TV:     <tv_target>/<Show> (<Year>)/Season <XX>/<Show> - S<XX>E<YY>[-E<ZZ>].<ext>
+    TV:     <tv_target>/<Show> (<Year>) [tmdbid-<id>]/Season <XX>/<Show> - S<XX>E<YY>[-E<ZZ>].<ext>
             for EVERY video found (season packs), with subtitles paired via the
-            SxxEyy tag parsed from their own filename.
+            SxxEyy tag parsed from their own filename. The TMDB tag is left out
+            when the show has no TMDB id, or already has an untagged folder.
+
+    `media_item_id` is the catalogue item the download is for: every file is
+    registered on it, so all episodes of one show stay on that show.
 
     Filenames whose show tokens share no word with the requested title are
     organized anyway (never deleted) but reported into `issues` (if provided)
@@ -815,6 +875,7 @@ def organize_media_files(
                 media_type="movie",
                 file_size=os.path.getsize(dest),
                 source_type="local",
+                media_item_id=media_item_id,
             )
 
         # Copy every subtitle beside the movie with proper naming
@@ -835,7 +896,7 @@ def organize_media_files(
             _move_idx_partner(sub, sub_dest, organized)
     else:
         # ---- TV: every episode in staging + paired subtitles ----
-        show_dir = os.path.join(tv_target, folder_name)
+        show_dir = os.path.join(tv_target, _show_folder_name(tv_target, clean_title, year, tmdb_id))
         sub_entries = []
         for sub in subtitles:
             parsed = _parse_sxxeyy(os.path.basename(sub))
@@ -891,6 +952,7 @@ def organize_media_files(
                     episode_number=e,
                     file_size=os.path.getsize(dest),
                     source_type="local",
+                    media_item_id=media_item_id,
                 )
 
         # Subtitles land in their own parsed Season folder, named after their
@@ -1277,16 +1339,18 @@ class TorrentDownloader:
         """Moves staged files into the clean Jellyfin directory structure.
 
         - Movie: <movie_target>/<Title> (<Year>)/<Title> (<Year>).<ext> + subtitles
-        - TV:    <tv_target>/<Show> (<Year>)/Season <XX>/<Show> - S<XX>E<YY>.<ext>
-                 for EVERY episode in staging (+ paired subtitles)
+        - TV:    <tv_target>/<Show> (<Year>) [tmdbid-<id>]/Season <XX>/<Show> - S<XX>E<YY>.<ext>
+                 for EVERY episode in staging (+ paired subtitles), all on this item
 
         Afterwards a non-blocking async poller refreshes Jellyfin and verifies
         the title actually became visible (updates jellyfin_visible).
         """
         year = None
+        tmdb_id = None
         if self.db:
             item = self.db.get_item_by_id(movie_id)
             if item:
+                tmdb_id = item.get("tmdb_id")
                 canonical_title = (item.get("title") or "").strip()
                 if canonical_title:
                     title = canonical_title
@@ -1307,6 +1371,8 @@ class TorrentDownloader:
             db=self.db,
             issues=issues,
             copy_suffix=download_id[:8],
+            media_item_id=movie_id if movie_id and movie_id > 0 else None,
+            tmdb_id=tmdb_id,
         )
 
         # Surface mislabeled-torrent warnings to the UI status store.
