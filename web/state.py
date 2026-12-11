@@ -48,6 +48,7 @@ from services.nl_polish_b import NLExtras
 from services.nl_type import TypeChannels
 from services.recommender_rules import RULES, foreign_gate, passes_foreign_gate
 from services.recommender_service import MOOD_MAPPINGS, RecommenderService
+from services.show_year_repair import ShowYearRepair
 from services.taste_runtime import TasteRuntime
 from services.title_scores import TitleScores
 from services.wishmatch_movies.daily import DailyPicks
@@ -242,6 +243,9 @@ title_scores = TitleScores(config, db_path)
 
 # "Delete from server" on the title and show pages (services/nl_delete.py): same folders, same file rules.
 library_delete = LibraryDelete(db, [jellyfin_service.movie_dir, jellyfin_service.tv_dir], _jellyfin_rescan)
+# Episodes filed under an older show with the same name (Scrubs 2001 for Scrubs 2026) go back to the right
+# show at start-up (services/show_year_repair.py).
+show_year_repair = ShowYearRepair(db, jellyfin_service.tv_dir, nl_new_episodes.show_for_year, _jellyfin_rescan)
 # "Save for offline" on the title and show pages (services/nl_offline.py): same folders, files only read.
 offline_copies = OfflineCopies(db, [jellyfin_service.movie_dir, jellyfin_service.tv_dir])
 # "Fix timing" in the player's Subtitle settings (services/nl_subtitle_sync.py): same folders; backups next to the database.
