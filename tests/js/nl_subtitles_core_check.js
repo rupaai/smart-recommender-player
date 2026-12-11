@@ -141,5 +141,18 @@ if (m) {
   check("3 x 0.25 reads +0.75 s", fmt(0.25 + 0.25 + 0.25) === "+0.75 s");
 }
 
+// the words beside the delay, and the hint on when to press + or −
+const mm = playerSrc.match(/function delayMeaning\(seconds\) \{[\s\S]*?\n  \}\n/);
+check("player.js has delayMeaning", !!mm);
+if (mm) {
+  const mean = vm.runInNewContext("(" + mm[0].replace(/^function delayMeaning/, "function") + ")");
+  check("+ means words later", mean(0.5) === "words later", mean(0.5));
+  check("− means words sooner", mean(-0.25) === "words sooner", mean(-0.25));
+  check("0 means as in the file", mean(0) === "as in the file" && mean(0.001) === "as in the file", mean(0));
+}
+check("hint: words before the voice -> +, after -> −",
+  playerSrc.indexOf('"Words show before you hear them? Press +. Words come after? Press −."') >= 0
+  && /kind: "note", text: DELAY_HINT/.test(playerSrc));
+
 if (failed) { console.log(failed + " FAILED"); process.exit(1); }
 console.log("all subtitle core checks passed");

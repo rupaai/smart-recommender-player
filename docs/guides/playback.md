@@ -44,6 +44,10 @@ Android video player) plays it, with the extra pieces needed for remuxes:
 - **Subtitles inside the file** (text, or disc pictures like PGS) are drawn by the TV app
   from the file it is already playing, so Jellyfin doesn't have to read the whole 80 GB file
   to pull them out. Size, background, position and delay settings work on all of them.
+- **Subtitle delay:** Subtitles, then Subtitle settings, then Delay. Words show before you hear
+  them? Press + (each line comes later). Words come after the voice? Press − (lines come sooner).
+  Each press is 0.25 s. The row says which way it is set ("words later"), and a hint under it
+  repeats the rule. The delay belongs to one file and starts at 0 for the next one.
 - **Buffering:** the TV keeps about 15 seconds ahead in memory for a 92 Mbps remux (the TV
   has only 1.8 GB of memory). The home Wi-Fi measured 294 Mbps, plenty for that.
 - **Skip back:** the TV also keeps what was just played in memory, as much as its free memory

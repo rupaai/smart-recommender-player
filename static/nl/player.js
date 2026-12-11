@@ -30,6 +30,7 @@
   var SUB_WARM_MAX = 8;
   var DELAY_STEP = 0.25;        // subtitle delay buttons (P16)
   var DELAY_MAX = 60;
+  var DELAY_HINT = "Words show before you hear them? Press +. Words come after? Press −.";
   var SUB_SIZES = ["S", "M", "L", "XL"];
   var SUB_BACKGROUNDS = [["none", "None"], ["shadow", "Shadow"], ["box", "Box"]];
   var SUB_POSITIONS = ["Normal", "Raised", "High"];
@@ -938,6 +939,12 @@
     if (r === 0) { return "0 s"; }
     return (r > 0 ? "+" : "−") + Math.abs(r).toFixed(2) + " s";
   }
+  // What the delay does, in words: + shows each line later, − sooner (player-core.js and the TV's DelayedTextRenderer).
+  function delayMeaning(seconds) {
+    var r = Math.round(seconds * 100) / 100;
+    if (r === 0) { return "as in the file"; }
+    return r > 0 ? "words later" : "words sooner";
+  }
   function adoptSubStyle(saved) {
     if (saved && typeof saved === "object") {
       if (SUB_SIZES.indexOf(saved.size) >= 0) { S.subStyle.size = saved.size; }
@@ -991,8 +998,9 @@
     }
     if (player.canDelaySubtitles) {
       items.push({ kind: "stepper", name: "Delay", stepText: DELAY_STEP + " seconds",
-        getLabel: function () { return "Delay: " + formatDelay(S.subDelay); },
+        getLabel: function () { return "Delay: " + formatDelay(S.subDelay) + " (" + delayMeaning(S.subDelay) + ")"; },
         onStep: changeDelay });
+      items.push({ kind: "note", text: DELAY_HINT });
     }
     openMenu("Subtitle settings", items);
   }
