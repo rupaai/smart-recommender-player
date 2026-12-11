@@ -48,6 +48,17 @@ Android video player) plays it, with the extra pieces needed for remuxes:
   them? Press + (each line comes later). Words come after the voice? Press − (lines come sooner).
   Each press is 0.25 s. The row says which way it is set ("words later"), and a hint under it
   repeats the rule. The delay belongs to one file and starts at 0 for the next one.
+- **Fix timing (a downloaded subtitle that is off):** Subtitles, then Subtitle settings, then
+  Fix timing. Pick how much mars listens to: the first 10 or 20 minutes, or the whole film. Each
+  choice says about how long it takes (mostly reading the film from the disk: an episode is under
+  a minute, 20 minutes of an 80 GB remux about 12 minutes). Keep watching; when mars is done the
+  fixed subtitle comes in by itself and Delay goes back to 0. How it works: mars marks when people
+  talk in the sound and when lines show in the subtitle, slides one over the other to where they
+  overlap most (also trying the usual speed differences between film versions), then checks how
+  much of the line time has talking under it before and after. It keeps the fix only if that went
+  up, and the message shows both numbers. "Undo timing fix" puts the original back. While a film
+  plays, the fix reads the disk at most 20 MB/s (`subtitle_sync.max_read_mb_per_second`) so the
+  film keeps enough room. Subtitles inside the film can't be fixed here (they are already in time).
 - **Buffering:** the TV keeps about 15 seconds ahead in memory for a 92 Mbps remux (the TV
   has only 1.8 GB of memory). The home Wi-Fi measured 294 Mbps, plenty for that.
 - **Skip back:** the TV also keeps what was just played in memory, as much as its free memory

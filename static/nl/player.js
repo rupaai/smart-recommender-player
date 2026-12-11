@@ -111,6 +111,7 @@
     nextPromise: null,    // the next-episode lookup in flight (the native player wants the label up front)
     subStyle: { size: "M", background: "box", raise: 0 },   // P15, saved in the person's prefs (NLPrefs; localStorage is the fallback)
     subDelay: 0,          // P16, seconds; per file, so never saved
+    fix: null,            // a running "Fix timing" job this page follows: {id, file, index, sourceId, running, time_left}
     // M7a polish
     extras: null,         // {trickplay, chapters, segments, skip_intro, is_show} from /api/nl/player-extras
     extrasKey: 0,         // bumps with every episode so a late answer for the previous one is ignored
@@ -996,6 +997,7 @@
         saveSubStyle();
       } });
     }
+    fixTimingItems().forEach(function (it) { items.push(it); });
     if (player.canDelaySubtitles) {
       items.push({ kind: "stepper", name: "Delay", stepText: DELAY_STEP + " seconds",
         getLabel: function () { return "Delay: " + formatDelay(S.subDelay) + " (" + delayMeaning(S.subDelay) + ")"; },
@@ -1003,6 +1005,106 @@
       items.push({ kind: "note", text: DELAY_HINT });
     }
     openMenu("Subtitle settings", items);
+  }
+
+  /* ------------------------------- fix subtitle timing on mars (services/nl_subtitle_sync.py) */
+
+  // Only a subtitle file next to the video can be fixed (the server marks it `fixable`). Mars listens to the voices
+  // in the background; the film keeps playing and the fixed file comes in when it is done.
+  var FIX_POLL_MS = 5000;
+  function currentTextTrack() {
+    if (S.textIndex === null || !S.stream) { return null; }
+    return (S.stream.subtitle_tracks || []).filter(function (t) { return t.index === S.textIndex; })[0] || null;
+  }
+  function fixUrl(rest) { return "/api/nl/subtitle-fix/" + rest; }
+  function askJson(url, body) {
+    var opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+    return fetch(url, opts).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) { throw new Error(data.detail || "Mars didn’t answer. Try again in a moment."); }
+        return data;
+      });
+    });
+  }
+  function fixTimingItems() {
+    var track = currentTextTrack();
+    if (!track || !track.fixable || !track.file || !S.stream.source_id) { return []; }
+    var job = (S.fix && S.fix.file === track.file && S.fix.running) ? S.fix : (track.fixing || null);
+    if (job && job.state !== undefined && job.state !== "running") { job = null; }
+    var items = [];
+    if (job) {
+      if (!S.fix || !S.fix.running) { followFix(job, track); }
+      items.push({ kind: "note", text: "Mars is fixing this subtitle’s timing" + (job.time_left ? " (" + job.time_left + " left)" : "") + ". Keep watching." });
+    } else {
+      items.push({ kind: "action", label: "Fix timing…", onSelect: function () { openFixTiming(track); } });
+      if (track.fixed) {
+        items.push({ kind: "action", label: "Undo timing fix", onSelect: function () { undoFix(track); } });
+      }
+    }
+    return items;
+  }
+  function openFixTiming(track) {
+    var sourceId = S.stream.source_id;
+    toast("Checking how long it takes…");
+    askJson(fixUrl(encodeURIComponent(sourceId) + "?file=" + encodeURIComponent(track.file))).then(function (o) {
+      var items = [{ kind: "note", text: "Mars listens for the voices and lines the subtitle up with them. Keep watching: the fixed subtitle comes in by itself." }];
+      if (o.busy) { items.push({ kind: "note", text: "Mars is fixing another subtitle first (" + o.busy.time_left + " left)." }); }
+      (o.choices || []).forEach(function (c) {
+        items.push({ kind: "action", label: c.label + " · " + c.time, onSelect: function () { startFix(track, sourceId, c.minutes); } });
+      });
+      items.push({ kind: "note", text: "Listening longer is surer but takes longer. It changes nothing if it can’t find a clear match." });
+      openMenu("Fix timing", items);
+    }).catch(function (err) { toast(err.message, 5000); });
+  }
+  function startFix(track, sourceId, minutes) {
+    askJson(fixUrl(encodeURIComponent(sourceId)), { file: track.file, minutes: minutes }).then(function (job) {
+      toast("Fixing the timing on mars, " + job.time_left + ". Keep watching.", 5000);
+      followFix(job, track);
+    }).catch(function (err) { toast(err.message, 5000); });
+  }
+  function followFix(job, track) {
+    S.fix = { id: job.id, file: track.file, index: track.index, sourceId: job.source_id, running: true, time_left: job.time_left };
+    var mine = S.fix;
+    function poll() {
+      if (S.fix !== mine) { return; }
+      askJson(fixUrl("job/" + encodeURIComponent(mine.id))).then(function (j) {
+        if (S.fix !== mine) { return; }
+        mine.time_left = j.time_left;
+        if (j.state === "running") { setTimeout(poll, FIX_POLL_MS); return; }
+        mine.running = false;
+        var here = S.stream && S.stream.source_id === mine.sourceId;
+        if (j.state === "done" && here) { reloadSubtitleFile(mine.index, j.message); } else { toast(j.message, 8000); }
+      }).catch(function (err) { mine.running = false; toast(err.message, 5000); });
+    }
+    setTimeout(poll, FIX_POLL_MS);
+  }
+  function undoFix(track) {
+    askJson(fixUrl(encodeURIComponent(S.stream.source_id) + "/undo"), { file: track.file, minutes: 0 }).then(function () {
+      reloadSubtitleFile(track.index, "The original subtitle timing is back.");
+    }).catch(function (err) { toast(err.message, 5000); });
+  }
+  // The subtitle file changed on mars: read the track list again (its URL carries the new version) and show it.
+  // The delay goes back to 0, since the file itself now has the right timing. Like a downloaded subtitle, the TV
+  // restarts the stream at the same spot (it reads subtitle files only when a stream starts); the web swaps the track.
+  function reloadSubtitleFile(index, message) {
+    var pos = player.currentTime || 0;
+    var resume = !player.paused;
+    return fetchPlay({ audio: S.audioIndex, subtitle: S.burnIndex >= 0 ? -1 : null, start: pos }).then(function (stream) {
+      S.subDelay = 0;
+      player.setSubtitleDelay(0);
+      if (isNative || casting()) {
+        S.textIndex = index;
+        stopReporting(false);
+        $("nl-buffering").hidden = false;
+        applyStream(stream, pos);
+        if (resume && !casting()) { playNow(); }
+      } else {
+        S.stream.subtitle_tracks = stream.subtitle_tracks;
+        renderTrackButtons();
+        applyTextTracks();
+      }
+      toast(message, 8000);
+    }).catch(function () { toast(message + " It shows the next time you play.", 8000); });
   }
 
   /* ------------------------------------------------- find subtitles (D1, D2, D3) */

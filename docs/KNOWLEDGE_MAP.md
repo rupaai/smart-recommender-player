@@ -194,6 +194,14 @@ Guide: [guides/playback.md](guides/playback.md#save-for-offline-trips).
 - **Files:** `services/nl_offline.py` (`OfflineCopies`: what can be saved, file names, folder check), routes in `web/routes/nl_library.py` (`GET /api/nl/offline/{id}`, `/api/nl/offline/file/{source_id}`, `/api/nl/offline/subtitle/{source_id}/{n}`), page `static/nl/offline.js` (panel, "Save all"; started by `title.js`, `show.js`, `static/nl/tv/tv.js` on `/player` only), styles `nlo-*` in `static/nl/delete.css`.
 - **Tests:** `tests/test_nl_offline.py`.
 
+## Fix subtitle timing (on mars)
+
+Guide: [guides/playback.md](guides/playback.md).
+- **What:** "Fix timing…" in the player's Subtitle settings, for a subtitle file next to the video (a downloaded one). The person picks how much mars listens to (first 10 or 20 minutes, or all of it), each with a time estimate. Mars copies that stretch of sound (ffmpeg, reading no faster than a cap so a playing film keeps its disk room), lines the subtitle up with the voices (ffsubsync), checks the share of line time with talking under it before and after, and keeps the fix only if it went up. The film keeps playing; the fixed file comes in when done and the Delay goes back to 0. "Undo timing fix" brings the original back. One fix at a time. Free.
+- **Files:** `services/nl_subtitle_sync.py` (`SubtitleSync`: options and estimates, the background job, backup, undo, `annotate()` marks tracks `fixable`/`fixed` and puts the file's version on its URL; `Tools`: ffmpeg, ffsubsync, `speech_match()`), routes in `web/routes/nl_play.py` (`GET`/`POST /api/nl/subtitle-fix/{source_id}`, `GET /api/nl/subtitle-fix/job/{id}`, `POST /api/nl/subtitle-fix/{source_id}/undo`), the track's file name in `extract_tracks()` (`services/jellyfin_playback.py`), page part in `static/nl/player.js` (`fixTimingItems()`, `openFixTiming()`, `followFix()`, `reloadSubtitleFile()`). ffmpeg is installed in the `Dockerfile`; ffsubsync is in `pyproject.toml`. Backups: `<data>/subtitle-sync/backups/<source id>/`.
+- **Settings:** `subtitle_sync:` in `config.yaml` / `homelab/config.yaml` (listening choices, disk speed, read cap, work time).
+- **Tests:** `tests/test_nl_subtitle_sync.py` (the last part runs real ffmpeg and ffsubsync on a made-up film when they are installed).
+
 ## Casting and the phone keyboard
 
 - **Chromecast:** `services/nl_cast.py` (signed stream links), `static/nl/cast.js` (sender), `cast-receiver.js` (receiver). Setting `northern_lights.cast_base_url`. Notes: `docs/casting.md`.
@@ -284,6 +292,7 @@ Guide: [guides/training.md](guides/training.md).
 | change which new episodes and popular shows are listed | `new_episodes:` in `config.yaml` |
 | keep more or fewer episodes ready, or stop auto-downloading episodes | `auto_episodes.episodes_ahead` / `enabled` in `homelab/config.yaml` |
 | change the streaming-service tabs or their country | `new_episodes.providers` and `watch_region` (country in `config.local.yaml`) |
+| let "Fix timing" listen longer or shorter, or read the disk faster | `subtitle_sync.choices_minutes`, `max_read_mb_per_second` in `homelab/config.yaml` |
 | change the TV look | `static/nl/tv/tv.css` |
 | change the player controls | `static/nl/player.js` (logic in `player-extras.js`) |
 | change which files play untouched on the TV | `TV_PROFILE` in `services/device_profiles.py` |
