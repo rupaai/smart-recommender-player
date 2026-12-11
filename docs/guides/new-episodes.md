@@ -73,6 +73,9 @@ the Scrubs revival from 2026), it searches with the year and keeps only copies t
 the old show's episodes are never offered for the new one. Every episode you get, even one at a time, is
 filed under the show you picked, in a folder Jellyfin reads the exact TMDB show from
 (`Scrubs (2026) [tmdbid-N]/Season 01/`), so they all sit together in one season with the right details.
+Episodes got before this fix that ended up under the older show are moved to the right one when the server
+starts (it reads the year from the name of the download they came from), and the library shows the two as
+"Scrubs (2001)" and "Scrubs (2026)".
 Then it puts the **best pick** first: the best quality
 that still has decent seeders (at least 10, plus 1 for every 4 GB, so an 80 GB remux needs 30). Among copies
 of the same quality the bigger file goes first (a remux beats a smaller encode), and a copy far too small for

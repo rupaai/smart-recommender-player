@@ -798,6 +798,18 @@ class NewEpisodes:
                             "is_pack": bool(r.get("is_pack"))})
         return out
 
+    def show_for_year(self, title: str, year: int) -> Optional[int]:
+        """Our id for the show called `title` that started in `year` (a year either side), added from TMDB
+        when it isn't in the catalogue yet; None when TMDB has no such show."""
+        data = self.tmdb_get("/search/tv", {"query": title, "first_air_date_year": int(year)}) or {}
+        words = name_words(title)
+        for r in data.get("results") or []:
+            day = parse_day(r.get("first_air_date"))
+            same = name_words(r.get("name") or "") == words or name_words(r.get("original_name") or "") == words
+            if r.get("id") and same and day and abs(day.year - int(year)) <= 1:
+                return self.catalogue_item(int(r["id"]), "tv")
+        return None
+
     def catalogue_item(self, tmdb_id: int, kind: str = "tv") -> int:
         """Our id for the show or film, adding it to the catalogue from TMDB when it isn't there yet."""
         from services.catalogue_search import tmdb_details_to_row

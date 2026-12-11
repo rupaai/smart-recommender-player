@@ -80,11 +80,13 @@ async def resume_downloads() -> None:
 @app.on_event("startup")
 async def relink_show_files() -> None:
     """Puts show files that were attached to an older show with the same name (Scrubs 2001 instead of
-    Scrubs 2026) back on the show their folder names. Quick, and does nothing when all is right."""
+    Scrubs 2026) back on the right show, by their folder or the download's release name
+    (services/show_year_repair.py). Quick, and does nothing when all is right."""
     try:
-        moved = await asyncio.to_thread(state.db.relink_show_files_by_folder)
-        if moved:
-            print(f"[Library] Moved {moved} episode file(s) to the show their folder names.", flush=True)
+        done = await asyncio.to_thread(state.show_year_repair.run)
+        if done["relinked"] or done["moved"]:
+            print(f"[Library] Show repair: {done['relinked']} file(s) re-linked by folder, "
+                  f"{done['moved']} moved to the show their download named.", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"[Library] Show file check skipped ({e}); server continues.", flush=True)
 

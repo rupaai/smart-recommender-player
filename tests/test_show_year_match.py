@@ -177,9 +177,85 @@ def test_copies(tmp):
     check("the original never gets the revival's copy", "Scrubs.2026.S01E01.1080p.WEB" not in names and len(names) == 2, names)
 
 
+def test_repair(tmp):
+    print("old 2026 episodes filed under Scrubs (2001) move to the 2026 show")
+    import time
+
+    from services.show_year_repair import ShowYearRepair, release_episodes, release_name
+
+    check("release name from a magnet", release_name("magnet:?xt=urn:btih:abc&dn=Scrubs.2026.S01E03.1080p") ==
+          "Scrubs.2026.S01E03.1080p")
+    check("one episode", release_episodes("Scrubs.2026.S01E03.1080p") == (1, 3))
+    check("a whole season", release_episodes("Scrubs.2026.S01.1080p.WEB") == (1, None))
+
+    db, old, new = setup_db(tmp)
+    shows = os.path.join(tmp, "Shows")
+    old_season = os.path.join(shows, "Scrubs (2001)", "Season 01")
+    started = time.time() - 5
+    for e in (1, 3):   # E01 is a real 2001 file from long ago, E03 came from the 2026 download
+        path = os.path.join(old_season, f"Scrubs - S01E0{e}.mkv")
+        make_file(path)
+        db.register_source_file(path, "Scrubs", 2001, "tv", 1, e, media_item_id=old)
+    make_file(os.path.join(old_season, "Scrubs - S01E03.en.srt"), 10)
+    with db.get_connection() as conn:
+        conn.execute("UPDATE media_sources SET created_at = '2025-01-01 10:00:00' WHERE episode_number = 1")
+        conn.execute("INSERT INTO download_requests (download_id, movie_id, magnet, title, media_type, active, started_at)"
+                     " VALUES ('d1', ?, 'magnet:?xt=urn:btih:abc&dn=Scrubs.2026.S01E03.1080p.WEB', 'Scrubs', 'tv', 0, ?)",
+                     (old, started))
+        conn.execute("INSERT INTO download_requests (download_id, movie_id, magnet, title, media_type, active, started_at)"
+                     " VALUES ('d2', ?, 'magnet:?xt=urn:btih:abd&dn=Scrubs.S01E01.DVDRip', 'Scrubs', 'tv', 0, ?)",
+                     (old, started))
+    rescans = []
+    done = ShowYearRepair(db, shows, None, lambda: rescans.append(1)).run()
+    dest = os.path.join(shows, "Scrubs (2026) [tmdbid-99901]", "Season 01")
+    check("one episode moved", done["moved"] == 1, done)
+    check("the file is in the 2026 folder", os.path.isfile(os.path.join(dest, "Scrubs - S01E03.mkv")))
+    check("its subtitle went with it", os.path.isfile(os.path.join(dest, "Scrubs - S01E03.en.srt")))
+    check("the catalogue follows", item_of(db, os.path.join(dest, "Scrubs - S01E03.mkv")) == new)
+    check("the real 2001 episode stays", item_of(db, os.path.join(old_season, "Scrubs - S01E01.mkv")) == old
+          and os.path.isfile(os.path.join(old_season, "Scrubs - S01E01.mkv")))
+    check("Jellyfin is asked to rescan", rescans == [1])
+    again = ShowYearRepair(db, shows, None, lambda: rescans.append(1)).run()
+    check("running again changes nothing", again == {"relinked": 0, "moved": 0} and rescans == [1], again)
+
+    print("a 2026 show not in the catalogue yet is looked up")
+    db2 = DatabaseManager(os.path.join(tmp, "cat2.db"))
+    db2.upsert_catalogue_items([{"media_type": "tv", "tmdb_id": 4556, "title": "Scrubs", "release_year": 2001}])
+    old2 = db2.get_or_create_media_item("Scrubs", 2001, "tv")
+    shows2 = os.path.join(tmp, "Shows2")
+    path = os.path.join(shows2, "Scrubs (2001)", "Season 01", "Scrubs - S01E02.mkv")
+    make_file(path)
+    db2.register_source_file(path, "Scrubs", 2001, "tv", 1, 2, media_item_id=old2)
+    with db2.get_connection() as conn:
+        conn.execute("INSERT INTO download_requests (download_id, movie_id, magnet, title, media_type, active, started_at)"
+                     " VALUES ('d3', ?, 'magnet:?xt=urn:btih:abe&dn=Scrubs.2026.S01E02.720p', 'Scrubs', 'tv', 0, ?)",
+                     (old2, started))
+    svc = ne.NewEpisodes(db2, FakeTMDB(), {})
+    done = ShowYearRepair(db2, shows2, svc.show_for_year, None).run()
+    with db2.get_connection() as conn:
+        new2 = conn.execute("SELECT id FROM media_items WHERE tmdb_id = 99901").fetchone()
+    check("the 2026 show was added from TMDB and the episode moved to it",
+          done["moved"] == 1 and new2 and item_of(db2, os.path.join(shows2, "Scrubs (2026) [tmdbid-99901]",
+                                                                    "Season 01", "Scrubs - S01E02.mkv")) == new2[0],
+          done)
+
+
+def test_labels():
+    print("same-named shows are told apart by year")
+    from services.nl_browse import shared_names, with_year
+
+    rows = [{"media_type": "tv", "title": "Scrubs", "year": 2001}, {"media_type": "tv", "title": "Scrubs", "year": 2026},
+            {"media_type": "tv", "title": "Sigma", "year": 2019}, {"media_type": "movie", "title": "Sigma", "year": 2020}]
+    shared = shared_names(rows)
+    check("Scrubs twice is shared, Sigma (a show and a film) is not", shared == {("tv", "scrubs")}, shared)
+    check("labelled with the year", with_year("Scrubs", 2026, True) == "Scrubs (2026)")
+    check("a single title keeps its name", with_year("Sigma", 2019, False) == "Sigma")
+
+
 def main():
     test_release_year()
-    for fn in (test_catalogue, test_one_by_one, test_relink, test_copies):
+    test_labels()
+    for fn in (test_catalogue, test_one_by_one, test_relink, test_copies, test_repair):
         tmp = tempfile.mkdtemp(prefix="show_year_")
         try:
             fn(tmp)

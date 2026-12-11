@@ -203,6 +203,21 @@ def merge_played(lists: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return [{"media_item_id": i, "played_at": t} for i, t in sorted(latest.items(), key=lambda kv: kv[1], reverse=True)]
 
 
+def shared_names(rows: List[Dict[str, Any]]) -> set:
+    """Titles (lower case) that two or more of these library rows of one kind share, like Scrubs (2001) and
+    the Scrubs revival (2026). Their cards then say the year after the name so they can be told apart."""
+    seen: Dict[Any, int] = {}
+    for r in rows:
+        key = ((r.get("media_type") or ""), (r.get("title") or "").strip().lower())
+        seen[key] = seen.get(key, 0) + 1
+    return {k for k, n in seen.items() if n > 1}
+
+
+def with_year(title: str, year: Any, shared: bool) -> str:
+    """ "Scrubs (2026)" when another title in the library has the same name, else just the name."""
+    return f"{title} ({year})" if shared and year else title
+
+
 def season_label(number: int) -> str:
     return "Specials" if number == 0 else f"Season {number}"
 
@@ -338,12 +353,14 @@ class NLBrowse:
         progress: Dict[int, int] = {}
         if with_progress and media_type == "movie":
             progress = {c["media_item_id"]: c["progress"] for c in self.resume_cards(users) if c["kind"] == "movie"}
+        shared = shared_names(rows)
         if limit:
             rows = sorted(rows, key=lambda r: r.get("added_at") or "", reverse=True)[:limit]
-        return [self._card(r, progress.get(r["id"])) for r in rows]
+        return [self._card(r, progress.get(r["id"]), shared) for r in rows]
 
-    def _card(self, row: Dict[str, Any], progress: Optional[int]) -> Dict[str, Any]:
+    def _card(self, row: Dict[str, Any], progress: Optional[int], shared: Optional[set] = None) -> Dict[str, Any]:
         is_show = row.get("media_type") == "tv"
+        key = ((row.get("media_type") or ""), (row.get("title") or "").strip().lower())
         badge = None
         if progress:
             badge = "Resume"
@@ -352,7 +369,7 @@ class NLBrowse:
         return {
             "id": row["id"],
             "media_type": row.get("media_type"),
-            "title": row["title"],
+            "title": with_year(row["title"], row.get("year"), key in (shared or ())),
             "year": row.get("year"),
             "runtime": None if is_show else row.get("runtime"),
             "seasons": row.get("seasons") if is_show else None,
@@ -418,15 +435,16 @@ class NLBrowse:
             for r in rows:
                 pool[r["id"]] = r
             shown = [r for r in rows if r["id"] not in hidden][:HOME_ROW]
-            out[key] = [self._card(r, progress.get(r["id"])) for r in shown]
+            out[key] = [self._card(r, progress.get(r["id"]), shared_names(rows)) for r in shown]
             out[key + "_total"] = total
+        shared = shared_names(list(pool.values()))
         # Recently Added: newest files first, movies and shows together.
         newest = sorted((r for r in pool.values() if r["id"] not in hidden), key=lambda r: r.get("added_at") or "", reverse=True)
-        out["recently_added"] = [self._card(r, progress.get(r["id"])) for r in newest[:RECENT_ROW]]
+        out["recently_added"] = [self._card(r, progress.get(r["id"]), shared) for r in newest[:RECENT_ROW]]
         # Recently Watched: what Jellyfin says was played last; empty when it cannot say.
         played = self.played_titles(users) or []
         out["recently_watched"] = [
-            self._card(pool[e["media_item_id"]], None) for e in played
+            self._card(pool[e["media_item_id"]], None, shared) for e in played
             if e["media_item_id"] in pool and e["media_item_id"] not in hidden
         ][:RECENT_ROW]
         return out
@@ -626,6 +644,7 @@ class NLBrowse:
         if len(query) < 2 or self.catalogue is None:
             return []
         rows = self.catalogue.search(query, "all", 24)
+        shared = shared_names([r for r in rows])
         results: List[Dict[str, Any]] = []
         for r in rows:
             ready = bool(r.get("in_library"))
@@ -633,7 +652,8 @@ class NLBrowse:
             results.append({
                 "kind": "show" if is_show else "movie",
                 "id": r["id"],
-                "title": r["title"],
+                "title": with_year(r["title"], r.get("release_year"),
+                                   ((r.get("media_type") or ""), (r.get("title") or "").strip().lower()) in shared),
                 "year": r.get("release_year"),
                 "poster_url": r.get("poster_url"),
                 "ready": ready,
