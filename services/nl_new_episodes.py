@@ -70,6 +70,7 @@ _RANGE_RE = re.compile(r"(?i)\bs\d{1,2}\s*-\s*s?\d{1,2}\b|\bseasons?[\s._-]*\d{1
 _EPISODE_RE = re.compile(r"(?i)(?<!\d)s(\d{1,2})e(\d{1,3})(?:\s*[-_. ]\s*(?:e|ep)?(\d{1,3}))?(?!\d)|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)")
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _NOISE = {"the", "a", "an", "and", "of"}
+_YEAR_RE = re.compile(r"(?<!\d)(19\d\d|20\d\d)(?!\d)")
 
 
 def settings_from(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -234,8 +235,20 @@ def name_words(text: str) -> Set[str]:
     return {w for w in _WORD_RE.findall((text or "").lower()) if w not in _NOISE}
 
 
-def copy_matches(name: str, title: str, season: int, episode: Optional[int]) -> bool:
-    """Is this release the asked-for episode (or the asked-for single season pack) of this show?"""
+def name_years(text: str, title: str) -> List[int]:
+    """Years written in a release's show part that are not part of the show's own name.
+    "scrubs 2026 " for "Scrubs" -> [2026]; "1923 " for "1923" -> []."""
+    own = set(_YEAR_RE.findall(title or ""))
+    return [int(y) for y in _YEAR_RE.findall(text or "") if y not in own]
+
+
+def copy_matches(name: str, title: str, season: int, episode: Optional[int],
+                 year: Optional[int] = None, needs_year: bool = False) -> bool:
+    """Is this release the asked-for episode (or the asked-for single season pack) of this show?
+
+    `year` is the show's first-air year: a release that names another year ("Scrubs.2001...", "Scrubs.2026...")
+    is another show with the same name (a year either side is fine). `needs_year`: an older show has the same
+    name, so a release with no year is taken to be the older one and dropped."""
     words = name_words(title)
     head = name.lower()
     m = _EPISODE_RE.search(head)
@@ -244,6 +257,11 @@ def copy_matches(name: str, title: str, season: int, episode: Optional[int]) -> 
     if pm:
         cut = cut[: pm.start()]
     if words and not words <= name_words(cut):
+        return False
+    years = name_years(cut, title)
+    if year and years and all(abs(y - int(year)) > 1 for y in years):
+        return False
+    if needs_year and not years:
         return False
     if episode:
         if not m:
@@ -376,6 +394,7 @@ class NewEpisodes:
         self._built: Dict[Tuple[int, ...], Tuple[float, Dict[str, Any]]] = {}
         self._seasons: Dict[Tuple[int, int], Tuple[float, Dict[str, Any]]] = {}
         self._lists: Dict[Any, Tuple[float, List[int]]] = {}
+        self._namesakes: Dict[int, Tuple[float, bool]] = {}
         self._lock = threading.Lock()
 
     # --- TMDB, cached ---------------------------------------------------------
@@ -706,6 +725,37 @@ class NewEpisodes:
             raise LookupError(f"TMDB doesn't know that {what} (or TMDB can't be reached right now).")
         return (d.get("name") or d.get("original_name") or "") if kind == "tv" else (d.get("title") or d.get("original_title") or "")
 
+    def first_year(self, tmdb_id: int) -> Optional[int]:
+        day = parse_day((self.details(tmdb_id) or {}).get("first_air_date"))
+        return day.year if day else None
+
+    def older_namesake(self, tmdb_id: int, title: str, year: Optional[int]) -> bool:
+        """Does an older show have the same name (Scrubs 2001 for Scrubs 2026)? Then copies must say the year.
+        One TMDB search per show, cached like the details; TMDB down means no (copies are not dropped)."""
+        if not year or not title:
+            return False
+        with self._lock:
+            hit = self._namesakes.get(int(tmdb_id))
+        if hit and self._fresh(hit[0]):
+            return hit[1]
+        data = self.tmdb_get("/search/tv", {"query": title})
+        if data is None:
+            return hit[1] if hit else False
+        words = name_words(title)
+        older = False
+        for r in data.get("results") or []:
+            if not r.get("id") or int(r["id"]) == int(tmdb_id):
+                continue
+            if name_words(r.get("name") or "") != words and name_words(r.get("original_name") or "") != words:
+                continue
+            day = parse_day(r.get("first_air_date"))
+            if day and day.year < int(year):
+                older = True
+                break
+        with self._lock:
+            self._namesakes[int(tmdb_id)] = (self.clock(), older)
+        return older
+
     def copies(self, tmdb_id: int, season: Optional[int] = None, episode: Optional[int] = None,
                kind: str = "tv") -> List[Dict[str, Any]]:
         """Copies of this episode (or season) of this show, or of this film, best first. Each has a
@@ -722,9 +772,14 @@ class NewEpisodes:
         else:
             if not season:
                 raise LookupError("Which season?")
-            query = f"{title} {episode_code(season, episode)}"
+            # A show that shares its name with an older one (Scrubs 2026 and Scrubs 2001): search with the
+            # year and keep only copies that say it, so the old show's episodes are never offered.
+            year = self.first_year(tmdb_id)
+            twin = self.older_namesake(tmdb_id, title, year)
+            query = f"{title} {year} {episode_code(season, episode)}" if twin else f"{title} {episode_code(season, episode)}"
             results = self.searcher.search(query, media_type="tv", sort="best") or []
-            matched = [r for r in results if r.get("magnet") and copy_matches(r.get("name") or "", title, season, episode)]
+            matched = [r for r in results if r.get("magnet")
+                       and copy_matches(r.get("name") or "", title, season, episode, year, needs_year=twin)]
         # Best pick first (best quality with decent seeders), so a one-tap Download takes it.
         matched = best_pick_order(matched, "movie" if kind == "movie" else "tv", self.ranking_cfg)
         out = []

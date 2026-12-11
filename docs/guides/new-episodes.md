@@ -68,7 +68,12 @@ A whole season is only downloaded when you choose "Get whole season" in the seas
 within one of the film's. If none is found it says so: films often show up once they're out to stream or buy.
 
 The server searches for that episode the same way the Download tab does. It drops copies of a different
-episode, a different show or several seasons at once, then puts the **best pick** first: the best quality
+episode, a different show or several seasons at once. When two shows share a name (Scrubs from 2001 and
+the Scrubs revival from 2026), it searches with the year and keeps only copies that name the right year, so
+the old show's episodes are never offered for the new one. Every episode you get, even one at a time, is
+filed under the show you picked, in a folder Jellyfin reads the exact TMDB show from
+(`Scrubs (2026) [tmdbid-N]/Season 01/`), so they all sit together in one season with the right details.
+Then it puts the **best pick** first: the best quality
 that still has decent seeders (at least 10, plus 1 for every 4 GB, so an 80 GB remux needs 30). Among copies
 of the same quality the bigger file goes first (a remux beats a smaller encode), and a copy far too small for
 its quality (often a fake) goes last. If no copy has decent seeders, "Best match" order is used. One tap starts

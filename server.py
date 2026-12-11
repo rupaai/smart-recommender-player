@@ -78,6 +78,18 @@ async def resume_downloads() -> None:
 
 
 @app.on_event("startup")
+async def relink_show_files() -> None:
+    """Puts show files that were attached to an older show with the same name (Scrubs 2001 instead of
+    Scrubs 2026) back on the show their folder names. Quick, and does nothing when all is right."""
+    try:
+        moved = await asyncio.to_thread(state.db.relink_show_files_by_folder)
+        if moved:
+            print(f"[Library] Moved {moved} episode file(s) to the show their folder names.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[Library] Show file check skipped ({e}); server continues.", flush=True)
+
+
+@app.on_event("startup")
 async def start_wishmatch() -> None:
     """Asks Ollama (if configured) to download Wishmatch's wish-reader model once, in the background."""
     try:

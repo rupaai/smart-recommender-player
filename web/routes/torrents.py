@@ -14,6 +14,7 @@ from fastapi import APIRouter
 from services import nl_downloads
 from services.torrent_service import (
     _clean_release_title,
+    _release_year,
     downloads_store,
 )
 from web import state
@@ -73,8 +74,11 @@ async def download_torrent(req: TorrentDownloadRequest) -> Dict[str, Any]:
             clean_movie_title = (catalogue_item.get("title") or clean_movie_title).strip()
             media_type = catalogue_item.get("media_type") or media_type
         if not movie_id or movie_id <= 0:
+            # The year in the release name ("Scrubs.2026.S01E03") picks the right one of
+            # two same-named titles, and keeps every episode on the same show.
             movie_id = state.db.get_or_create_media_item(
                 title=clean_movie_title,
+                release_year=_release_year(req.movie_title),
                 media_type=media_type,
             )
 

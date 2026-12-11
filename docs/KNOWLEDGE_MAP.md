@@ -140,7 +140,8 @@ flowchart LR
 - **Settings:** `torrent:` (download folder, `max_media_gb`, `min_free_gb`, ports), `torrent_ranking:` (quality points, size bands; `best_pick:` decent seeders for the one-tap copy). Prowlarr address and key are env/secrets.
 - **Best pick** (the copy one-tap Download takes on New & popular, Today's picks and new episodes by themselves): `best_pick_order()` in `services/torrent_ranking.py`, used by `NewEpisodes.copies()` in `services/nl_new_episodes.py`. Best quality with decent seeders, bigger file first within a quality.
 - **Pages:** Get it (below) in the player app; the old Download tab in `static/app.js`; `static/nl/downloads.js` (phone and TV).
-- **Tests:** `tests/test_ranking.py`, `tests/test_disk_guard.py`, `tests/test_download_resume.py`, `tests/test_nl_downloads.py`.
+- **Shows with the same name** (Scrubs 2001 and the 2026 revival) **and episodes got one by one:** a download is filed on the show it was started for (`media_item_id` passed to `organize_media_files` and `register_source_file`), so every episode lands in one season of one show. Show folders are `Show (Year) [tmdbid-N]` (`_show_folder_name`), so Jellyfin picks the exact TMDB show; a show that already has a folder keeps it. A download from the old Download tab finds its show by name and the year in the release name (`_release_year`, `_find_title_item` in `database.py`). Copies naming another year are dropped, and when an older show has the same name a copy must name the year (`copy_matches`, `NewEpisodes.older_namesake` in `services/nl_new_episodes.py`). At start-up `relink_show_files_by_folder` moves files that sit on the wrong same-named show back to the one their folder names.
+- **Tests:** `tests/test_ranking.py`, `tests/test_disk_guard.py`, `tests/test_download_resume.py`, `tests/test_nl_downloads.py`, `tests/test_show_year_match.py`, `tests/test_organizer.py`.
 
 ## Get it (search a title, all seasons on one page, choose a copy)
 
