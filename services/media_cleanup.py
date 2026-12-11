@@ -1,11 +1,15 @@
 """
 Northern Lights watched cleanup (services/media_cleanup.py)
 
-Deletes a movie or an episode when:
+Deletes a movie, or a whole show's episodes, when:
   * it is marked watched in Jellyfin by every person (northern_lights.people, or the one JELLYFIN_USER_ID
     viewer), or with `watched_by: any` by at least one of them,
   * the last of those watched it more than `days_after_watched` days ago,
   * nobody marked it, or its show, a favorite, nobody is part way through it, and it is on nobody's watchlist.
+
+Shows go whole (`shows: whole_show`, the default): a show's episodes are only deleted once every episode of
+it on the server passes the rules above, so the files stay while you are still watching it. `each_episode`
+deletes each watched episode on its own, the old way.
 
 Only files under the Movies and Shows folders are ever touched. The video goes together with the files next
 to it that share its name (subtitles, .nfo), and folders left empty are removed. Then Jellyfin rescans.
@@ -15,6 +19,7 @@ to it that share its name (subtitles, .nfo), and folders left empty are removed.
       days_after_watched: 7
       watched_by: all     # all = everyone watched it; any = one of you is enough
       dry_run: true       # only list what would go (admin page and log); false = delete
+      shows: whole_show   # whole_show = only once every episode on the server is watched; each_episode = one by one
 
 The choosing (`pick`) and the deleting (`delete_files`) are plain functions, tested without Jellyfin.
 """
@@ -45,6 +50,9 @@ def settings(config: Dict[str, Any]) -> Dict[str, Any]:
         "dry_run": bool(raw.get("dry_run", True)),
         # "all": everyone watched it. "any": one person watched it is enough.
         "watched_by": "any" if str(raw.get("watched_by", "all")).strip().lower() == "any" else "all",
+        # "whole_show": a show's episodes go together, once all of them are watched. "each_episode": one by one.
+        "shows": "each_episode" if str(raw.get("shows", "whole_show")).strip().lower() == "each_episode"
+                 else "whole_show",
     }
 
 
@@ -124,8 +132,34 @@ def pick(
         if not item.get("Path"):
             keep("no_file")
             continue
-        out.append({"id": item_id, "name": label(item), "path": item["Path"], "last_watched": last.isoformat()})
+        out.append({"id": item_id, "name": label(item), "path": item["Path"], "last_watched": last.isoformat(),
+                    "series_id": str(item.get("SeriesId") or "") if item.get("Type") == "Episode" else ""})
     out.sort(key=lambda c: c["last_watched"])
+    return out
+
+
+def whole_shows(chosen: List[Dict[str, Any]], episodes_on_server: Sequence[Dict[str, Any]],
+                kept: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
+    """Keeps every episode of a show unless all of that show's episodes on the server are in `chosen`, so a
+    show only goes once it is finished. `episodes_on_server` is every episode Jellyfin has a file for (any
+    watched state). Movies pass through. Each episode held back this way counts as kept "show_not_finished"."""
+    on_server: Dict[str, Set[str]] = {}
+    for ep in episodes_on_server:
+        series = str(ep.get("SeriesId") or "")
+        if series and ep.get("Id") and ep.get("Path") and ep.get("LocationType") != "Virtual":
+            on_server.setdefault(series, set()).add(str(ep["Id"]))
+    picked: Dict[str, Set[str]] = {}
+    for c in chosen:
+        if c.get("series_id"):
+            picked.setdefault(c["series_id"], set()).add(c["id"])
+    finished = {s for s, got in picked.items() if on_server.get(s, set()) <= got}
+    out = []
+    for c in chosen:
+        if c.get("series_id") and c["series_id"] not in finished:
+            if kept is not None:
+                kept["show_not_finished"] = kept.get("show_not_finished", 0) + 1
+            continue
+        out.append(c)
     return out
 
 
@@ -136,6 +170,7 @@ KEPT_REASONS = {
     "in_progress": "someone is part way through it",
     "watchlist": "on someone's watchlist",
     "recent": "watched too recently",
+    "show_not_finished": "episodes of a show not finished yet",
     "no_date": "no watched date in Jellyfin",
     "no_file": "no file Jellyfin knows of",
     "outside": "file outside the Movies and Shows folders",
@@ -222,10 +257,13 @@ class MediaCleanup:
         return [self.playback.resolve_user(u, "northern_lights.people jellyfin_user_id") for u in raw]
 
     def _items(self, uid: str, filters: str, types: str) -> List[Dict[str, Any]]:
-        data = self.playback._request("GET", f"/Users/{uid}/Items", params={
-            "Filters": filters, "IncludeItemTypes": types, "Recursive": "true", "Fields": "Path",
-            "EnableUserData": "true", "Limit": PLAYED_LIMIT,
-        }) or {}
+        params: Dict[str, Any] = {"IncludeItemTypes": types, "Recursive": "true", "Fields": "Path",
+                                  "EnableUserData": "true", "Limit": PLAYED_LIMIT}
+        if filters:
+            params["Filters"] = filters
+        else:
+            params["IsMissing"] = "false"              # every file on the server, watched or not
+        data = self.playback._request("GET", f"/Users/{uid}/Items", params=params) or {}
         return list(data.get("Items") or [])
 
     def _drop_watchlisted(self, chosen: List[Dict[str, Any]], kept: Dict[str, int]) -> List[Dict[str, Any]]:
@@ -246,7 +284,7 @@ class MediaCleanup:
     def public(self) -> Dict[str, Any]:
         s = settings(self.config)
         return {"enabled": s["enabled"], "dry_run": s["dry_run"], "days": s["days"], "watched_by": s["watched_by"],
-                "last": self.last}
+                "shows": s["shows"], "last": self.last}
 
     def run_once(self, now: Optional[datetime] = None) -> Dict[str, Any]:
         s = settings(self.config)
@@ -264,6 +302,8 @@ class MediaCleanup:
                 kept: Dict[str, int] = {}
                 chosen = pick(played, favorites, now, s["days"], kept, s["watched_by"], started)
                 chosen = self._drop_watchlisted(chosen, kept)
+                if s["shows"] == "whole_show" and any(c.get("series_id") for c in chosen):
+                    chosen = whole_shows(chosen, self._items(uids[0], "", "Episode"), kept)
                 report["people"] = len(uids)
                 report["watched"] = len({str(it.get("Id")) for items in played for it in items if it.get("Id")})
                 gone: List[str] = []

@@ -64,6 +64,7 @@
     } else {
       var who = c.watched_by === "any" ? "either of you" : "everyone";
       var rule = "Deletes what " + who + " watched more than " + c.days + " days ago. Favorites, anything part way through and anything on a watchlist are kept.";
+      rule += c.shows === "each_episode" ? " Episodes go one by one." : " A show only goes once every episode of it on the server is watched.";
       var last = c.last;
       if (!last) {
         cnote.textContent = rule + " First check runs 10 minutes after the app starts.";

@@ -209,8 +209,8 @@ Guide: [guides/playback.md](guides/playback.md#save-for-offline-trips).
 
 ## Watched cleanup
 
-- **What:** once a day, deletes a film or episode watched over N days ago: by everyone (`watched_by: all`) or by either of you (`watched_by: any`, mars). Keeps favourites, anything part way through and anything on a watchlist. `dry_run: true` only lists. The admin page (`/nl/admin`, `static/nl/admin.js`) shows the last run and why the other watched titles were kept (`KEPT_REASONS` in the same file).
-- **Files:** `services/media_cleanup.py`. Setting `media_cleanup:` in `homelab/config.yaml` (`watched_by`, `days_after_watched`, `dry_run`).
+- **What:** once a day, deletes a film or episode watched over N days ago: by everyone (`watched_by: all`) or by either of you (`watched_by: any`, mars). Shows go whole (`shows: whole_show`): a show's episodes only go once every episode of it on the server is watched (`whole_shows` in the same file); `shows: each_episode` deletes them one by one. Keeps favourites, anything part way through and anything on a watchlist. `dry_run: true` only lists. The admin page (`/nl/admin`, `static/nl/admin.js`) shows the last run and why the other watched titles were kept (`KEPT_REASONS` in the same file).
+- **Files:** `services/media_cleanup.py`. Setting `media_cleanup:` in `homelab/config.yaml` (`watched_by`, `days_after_watched`, `dry_run`, `shows`).
 - **Tests:** `tests/test_media_cleanup.py`.
 
 ## IMDb and Rotten Tomatoes scores
@@ -280,6 +280,7 @@ Guide: [guides/training.md](guides/training.md).
 | change how many OMDb lookups a day | `title_scores.omdb_per_day` in `homelab/config.yaml` (free key: 1,000) |
 | turn real watched cleanup on or off | `media_cleanup.dry_run` in `homelab/config.yaml` |
 | clean up what only one of us watched | `media_cleanup.watched_by: any` (`all` = both of us) |
+| delete a show's episodes one by one instead of once the whole show is watched | `media_cleanup.shows: each_episode` (`whole_show` = default) |
 | change "Best match" download ranking | `torrent_ranking:` in the config |
 | change how many seeders the one-tap "best pick" copy needs | `torrent_ranking.best_pick` (`min_seeders`, `per_gb`) in the config |
 | change which new episodes and popular shows are listed | `new_episodes:` in `config.yaml` |
