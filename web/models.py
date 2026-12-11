@@ -158,6 +158,12 @@ class NLSubtitleDownload(BaseModel):
     subtitle_id: str = Field(..., min_length=1, max_length=512)
 
 
+class NLSubtitleFix(BaseModel):
+    """One subtitle file next to a video (its name only) and how many minutes to listen to (0 = all)."""
+    file: str = Field(..., min_length=1, max_length=512)
+    minutes: int = Field(0, ge=0, le=600)
+
+
 class NLProgressRequest(BaseModel):
     jellyfin_id: str
     play_session_id: str = ""

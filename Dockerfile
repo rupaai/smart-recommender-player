@@ -15,8 +15,9 @@ WORKDIR /app
 # Dependencies first so this layer is cached until the lockfile changes.
 COPY pyproject.toml uv.lock README.md ./
 # git is only needed to fetch the Homelab plugin (a git dependency); it is removed again.
+# ffmpeg stays: "Fix timing" (services/nl_subtitle_sync.py) reads the film's sound with it.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends git ca-certificates ffmpeg \
     && uv sync --frozen --no-dev --no-install-project \
     && apt-get purge -y --auto-remove git \
     && rm -rf /var/lib/apt/lists/*

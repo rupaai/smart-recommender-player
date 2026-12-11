@@ -45,6 +45,7 @@ from services.nl_people import (
     Viewer,
     resume_summary,
 )
+from services.nl_subtitle_sync import Busy
 from web import state
 from web.helpers import (
     _as_user,
@@ -53,7 +54,7 @@ from web.helpers import (
     _nl_viewer_or_default,
     _report_to_users,
 )
-from web.models import NLProgressRequest, NLSubtitleDownload, NLTrackChoice
+from web.models import NLProgressRequest, NLSubtitleDownload, NLSubtitleFix, NLTrackChoice
 
 router = APIRouter()
 
@@ -166,6 +167,8 @@ async def _nl_play(
         print(f"[NL] play {item_id} ({client or 'browser'}, {viewer.key}) remembered audio={_track_note(memory.get('audio'))} "
               f"subtitle={_track_note(memory.get('subtitle'))} -> audio {info.get('audio_index')}"
               f" (order {info.get('audio_order')}), subtitle {info.get('default_subtitle_index')}", flush=True)
+    # "Fix timing": which subtitle files can be fixed, and a version on their URLs so a fixed file is fetched again.
+    await asyncio.to_thread(state.subtitle_sync.annotate, chosen, info.get("subtitle_tracks") or [])
     info["quality"] = {**(info.get("quality") or {}), "default_kbps": prefs.quality_kbps, "options": nl_settings.quality_options()}
     info["media_item_id"] = item_id
     info["media_type"] = item.get("media_type") or "movie"
@@ -327,6 +330,56 @@ async def nl_subtitle_download(
         await asyncio.to_thread(state.jellyfin_playback.download_subtitle, item, req.subtitle_id)
     except (SubtitleError, ItemNotFound, JellyfinUnavailable) as e:
         return _nl_subtitle_failure(e)
+    return {"success": True}
+
+
+# ---- "Fix timing" (services/nl_subtitle_sync.py): mars lines a subtitle file up with the voices, in the background.
+
+_NOT_FIXABLE = {"detail": "This subtitle can't be fixed here (only subtitle files next to the video).", "code": "not_fixable"}
+
+
+@router.get("/api/nl/subtitle-fix/{source_id}")
+async def nl_subtitle_fix_options(source_id: int, file: str = Query(..., min_length=1, max_length=512)) -> Any:
+    """How long a fix would take for each listening choice (10 min, 20 min, the whole film)."""
+    found = await asyncio.to_thread(state.subtitle_sync.options, source_id, file)
+    if found is None:
+        return JSONResponse(status_code=404, content=_NOT_FIXABLE)
+    return found
+
+
+@router.post("/api/nl/subtitle-fix/{source_id}")
+async def nl_subtitle_fix_start(source_id: int, req: NLSubtitleFix) -> Any:
+    """Starts a fix; it runs on mars while the film plays. The page asks /api/nl/subtitle-fix/job/{id} how it went."""
+    try:
+        job = await asyncio.to_thread(state.subtitle_sync.start, source_id, req.file, req.minutes)
+    except Busy as e:
+        return JSONResponse(status_code=409, content={"detail": str(e), "code": "busy"})
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"detail": str(e), "code": "bad_request"})
+    if job is None:
+        return JSONResponse(status_code=404, content=_NOT_FIXABLE)
+    return job
+
+
+@router.get("/api/nl/subtitle-fix/job/{job_id}")
+async def nl_subtitle_fix_job(job_id: str) -> Any:
+    job = state.subtitle_sync.job(job_id)
+    if job is None:
+        return JSONResponse(status_code=404, content={"detail": "That fix isn't known (mars may have restarted).", "code": "not_found"})
+    return job
+
+
+@router.post("/api/nl/subtitle-fix/{source_id}/undo")
+async def nl_subtitle_fix_undo(source_id: int, req: NLSubtitleFix) -> Any:
+    """Puts the original subtitle file back."""
+    try:
+        done = await asyncio.to_thread(state.subtitle_sync.undo, source_id, req.file)
+    except Busy as e:
+        return JSONResponse(status_code=409, content={"detail": str(e), "code": "busy"})
+    if done is None:
+        return JSONResponse(status_code=404, content=_NOT_FIXABLE)
+    if not done:
+        return JSONResponse(status_code=409, content={"detail": "There is no earlier version to go back to.", "code": "nothing_to_undo"})
     return {"success": True}
 
 

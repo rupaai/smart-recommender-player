@@ -141,6 +141,16 @@ auto_episodes:
 # (see config.local.example.yaml): each needs a Jellyfin user and a ratings profile.
 northern_lights: {}
 
+# "Fix timing" in the player's Subtitle settings (services/nl_subtitle_sync.py): mars lines a downloaded
+# subtitle up with the voices (ffsubsync, free). These numbers only make the time estimate and the reading speed.
+subtitle_sync:
+  enabled: true
+  choices_minutes: [10, 20, 0]   # what the person can pick; 0 = the whole film
+  read_mb_per_second: 35         # how fast the media disk reads (mars: SanDisk SSD on a USB 2 cable)
+  max_read_mb_per_second: 20     # the fix reads no faster, so a film playing from the same disk keeps room
+  work_seconds_per_minute: 3     # listening work per minute of sound
+  start_seconds: 10              # start-up time of every fix
+
 # libtorrent configuration
 torrent:
   # Port range for incoming connections

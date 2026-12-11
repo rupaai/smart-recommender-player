@@ -400,6 +400,9 @@ def extract_tracks(media_source: Dict[str, Any], jf_id: str, source_id: str, emb
             track["label"] = subtitle_label(st)
             track["kind"] = "image" if image else "text"
             track["picture"] = image
+            if st.get("IsExternal") and st.get("Path"):
+                # The file's own name (never its folder), so "Fix timing" can name it (services/nl_subtitle_sync.py).
+                track["file"] = str(st["Path"]).replace("\\", "/").rsplit("/", 1)[-1]
             if embedded and not st.get("IsExternal"):
                 track["kind"] = "embedded"
                 track["order"] = embedded_seen
