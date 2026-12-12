@@ -169,6 +169,8 @@ async def _nl_play(
               f" (order {info.get('audio_order')}), subtitle {info.get('default_subtitle_index')}", flush=True)
     # "Fix timing": which subtitle files can be fixed, and a version on their URLs so a fixed file is fetched again.
     await asyncio.to_thread(state.subtitle_sync.annotate, chosen, info.get("subtitle_tracks") or [])
+    # Automatic subtitles still being made for this file: the player says how long (and later that they're ready).
+    info["auto_subtitles"] = state.auto_subtitles.status(chosen["id"])
     info["quality"] = {**(info.get("quality") or {}), "default_kbps": prefs.quality_kbps, "options": nl_settings.quality_options()}
     info["media_item_id"] = item_id
     info["media_type"] = item.get("media_type") or "movie"
@@ -359,6 +361,13 @@ async def nl_subtitle_fix_start(source_id: int, req: NLSubtitleFix) -> Any:
     if job is None:
         return JSONResponse(status_code=404, content=_NOT_FIXABLE)
     return job
+
+
+@router.get("/api/nl/auto-subtitles/{source_id}")
+async def nl_auto_subtitles_status(source_id: int) -> Any:
+    """Whether mars is making subtitles for this file: {state: waiting|working|done|failed, time_left, message}
+    or {state: null} when nothing is going on."""
+    return state.auto_subtitles.status(source_id) or {"state": None}
 
 
 @router.get("/api/nl/subtitle-fix/job/{job_id}")

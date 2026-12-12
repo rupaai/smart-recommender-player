@@ -18,6 +18,7 @@ dependencies = [
     "tokenizers>=0.15",
     "homelab-sdk @ git+https://github.com/rupaai/homelab@a7cfc757be68dc2f84858d0c81b31a4be1c61bba#subdirectory=plugins/python",
     "ffsubsync>=0.5.1",
+    "faster-whisper>=1.1",
 ]
 
 [project.optional-dependencies]

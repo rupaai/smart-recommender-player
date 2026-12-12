@@ -391,8 +391,15 @@ def pick_subtitle_track(tracks: Iterable[Dict[str, Any]], lang: Optional[str],
     matches = [t for t in tracks if matches_lang(t)]
     if not matches:
         return None
+    def where(t: Dict[str, Any]) -> int:
+        """Inside the video first, then a downloaded subtitle matched to this copy by mars ("AI-timed"), then
+        mars's own AI subtitles, then any other downloaded file (it may be for another cut)."""
+        if not t.get("is_external"):
+            return 0
+        return {"timed": 1, "generated": 2}.get(t.get("ai") or "", 3)
+
     matches.sort(key=lambda t: (
-        bool(t.get("is_forced")), bool(t.get("picture", t.get("kind") == "image")), bool(t.get("is_external")),
+        bool(t.get("is_forced")), bool(t.get("picture", t.get("kind") == "image")), where(t),
         bool(t.get("is_hearing_impaired")), not lang_key(t.get("language")), not t.get("is_default"),
     ))
     return matches[0]

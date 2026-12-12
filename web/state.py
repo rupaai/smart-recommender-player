@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from typing import Any, Dict, Optional
 
 # Secrets from Homelab (/run/secrets) go into the environment before anything reads it.
@@ -27,7 +28,10 @@ from services.jellyfin_service import JellyfinService
 from services.media_cleanup import MediaCleanup
 from services.nl_delete import LibraryDelete
 from services.nl_offline import OfflineCopies
+from services.nl_auto_subtitles import AutoSubtitles
+from services.nl_auto_subtitles import settings as auto_subtitle_settings
 from services.nl_subtitle_sync import SubtitleSync
+from services.nl_transcribe import Transcriber
 from services.nl_auto_episodes import AutoEpisodes, ready_after
 from services.nl_new_episodes import NewEpisodes, wishmatch_taste
 from services.nl_get_it import GetIt
@@ -248,9 +252,36 @@ library_delete = LibraryDelete(db, [jellyfin_service.movie_dir, jellyfin_service
 show_year_repair = ShowYearRepair(db, jellyfin_service.tv_dir, nl_new_episodes.show_for_year, _jellyfin_rescan)
 # "Save for offline" on the title and show pages (services/nl_offline.py): same folders, files only read.
 offline_copies = OfflineCopies(db, [jellyfin_service.movie_dir, jellyfin_service.tv_dir])
+# Speech to text on mars (services/nl_transcribe.py) and one heavy subtitle job at a time.
+_auto_cfg = auto_subtitle_settings(config)
+_data_dir = os.path.dirname(os.path.abspath(db_path))
+transcriber = Transcriber(_auto_cfg["model"], _auto_cfg["threads"], os.path.join(_data_dir, "whisper-models"))
+subtitle_heavy_lock = threading.Lock()
 # "Fix timing" in the player's Subtitle settings (services/nl_subtitle_sync.py): same folders; backups next to the database.
-subtitle_sync = SubtitleSync(db, [jellyfin_service.movie_dir, jellyfin_service.tv_dir],
-                             os.path.dirname(os.path.abspath(db_path)), config)
+subtitle_sync = SubtitleSync(db, [jellyfin_service.movie_dir, jellyfin_service.tv_dir], _data_dir, config,
+                             transcriber=transcriber, heavy_lock=subtitle_heavy_lock)
+
+
+class _AutoSubtitleJellyfin:
+    """What automatic subtitles asks Jellyfin: find and download a subtitle, look at an item again."""
+
+    def search(self, source, language):
+        return jellyfin_playback.search_subtitles({"sources": [source]}, language)["results"]
+
+    def download(self, source, subtitle_id):
+        jellyfin_playback.download_subtitle({"sources": [source]}, subtitle_id)
+
+    def refresh(self, source):
+        try:
+            if not jellyfin_playback.refresh_file(source["file_path"]):
+                _jellyfin_rescan()
+        except Exception as e:  # noqa: BLE001
+            print(f"[AutoSubs] Jellyfin refresh failed ({type(e).__name__}); it will see the files at its next scan.", flush=True)
+
+
+# Automatic subtitles for what has none (services/nl_auto_subtitles.py, `auto_subtitles:` setting; prod only).
+auto_subtitles = AutoSubtitles(db, [jellyfin_service.movie_dir, jellyfin_service.tv_dir], _data_dir, config,
+                               _AutoSubtitleJellyfin(), transcriber, subtitle_heavy_lock, subtitle_sync.cfg)
 
 # Directories
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repo root

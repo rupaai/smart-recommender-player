@@ -154,6 +154,26 @@ subtitle_sync:
   max_read_mb_per_second: 20     # the fix reads no faster, so a film playing from the same disk keeps room
   work_seconds_per_minute: 3     # listening work per minute of sound
   start_seconds: 10              # start-up time of every fix
+  transcribe_seconds_per_minute: 6   # speech to text: processor seconds per minute of sound
+  min_matched_share: 0.4         # word matching is kept only if this share of lines matched
+
+# Labiba asked for this on 2026-12-12. Automatic subtitles (services/nl_auto_subtitles.py): for a new film or episode with no subtitle in `language`,
+# mars writes "AI subtitles" from what is said (Whisper, free, on mars) and matches the best OpenSubtitles one
+# to this copy ("AI-timed"). New items first; a few older ones each night.
+auto_subtitles:
+  enabled: true
+  run_in: [prod]                    # dev and prod share the media folder: only one should write subtitles
+  language: eng
+  model: base                       # Whisper size: tiny, base, small (better, about 3x slower)
+  threads: 3                        # processor cores it may use (mars has 4)
+  new_days: 3                       # what arrived in the last 3 days counts as new
+  check_minutes: 10                 # how often it looks for new items
+  night_hours: [1, 7]               # when older items are done (24-hour clock, mars's time)
+  backlog_per_night: 6              # older items per night (OpenSubtitles limits downloads a day)
+  transcribe_seconds_per_minute: 6  # for the time estimate: processor seconds per minute of film
+  min_matched_share: 0.4            # a downloaded subtitle is kept only if this share of its lines matched
+  download_subtitle: true           # also fetch and match a human subtitle from OpenSubtitles
+  first: [New Girl, Scrubs]    # older titles done before the rest, in this order (names as in the library)
 
 # libtorrent configuration
 torrent:
