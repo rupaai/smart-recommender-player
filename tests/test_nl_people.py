@@ -187,6 +187,18 @@ def test_pure():
     check("subtitles: a picture track when it is all there is", np.pick_subtitle_track([subs[1], subs[0]], "eng")["index"] == 5)
     check("subtitles: B/T synonyms match", np.pick_subtitle_track(subs, "fra")["index"] == 8)
     check("subtitles: none in that language", np.pick_subtitle_track(subs, "deu") is None)
+    built_in = {"index": 3, "language": "", "kind": "text"}
+    downloaded = {"index": 9, "language": "eng", "kind": "text", "is_external": True}
+    labelled = {"index": 2, "language": "eng", "kind": "text"}
+    check("subtitles: the one inside the video before a downloaded file",
+          np.pick_subtitle_track([downloaded, labelled], "eng")["index"] == 2)
+    check("subtitles: an unlabelled built-in one counts when all the sound is that language (New Girl)",
+          np.pick_subtitle_track([downloaded, built_in], "eng", ["eng"])["index"] == 3)
+    check("subtitles: ...but not when the sound is another language",
+          np.pick_subtitle_track([downloaded, built_in], "eng", ["fre"])["index"] == 9
+          and np.pick_subtitle_track([downloaded, built_in], "eng", ["eng", "fre"])["index"] == 9)
+    check("subtitles: an unlabelled downloaded file never guesses", np.pick_subtitle_track([{**built_in, "is_external": True}], "eng", ["eng"]) is None)
+    check("subtitles: a labelled built-in one beats an unlabelled one", np.pick_subtitle_track([built_in, labelled], "eng", ["eng"])["index"] == 2)
 
 
 # ----------------------------------------------------------------- fake Jellyfin

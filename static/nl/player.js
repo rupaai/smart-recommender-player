@@ -1073,7 +1073,13 @@
         if (j.state === "running") { setTimeout(poll, FIX_POLL_MS); return; }
         mine.running = false;
         var here = S.stream && S.stream.source_id === mine.sourceId;
-        if (j.state === "done" && here) { reloadSubtitleFile(mine.index, j.message); } else { toast(j.message, 8000); }
+        if (j.state === "done" && here) { reloadSubtitleFile(mine.index, j.message); return; }
+        // Not fixed: say so where it can't be missed (a toast could pass while nobody looked), with what to do next.
+        openMenu("Fix timing", [
+          { kind: "note", text: j.message },
+          { kind: "note", text: "A subtitle made for another cut of the film can't be fixed by one shift. Try a subtitle that is built into the video, or Find subtitles for another one." },
+          { kind: "action", label: "OK", onSelect: function () { /* closeMenu did it */ } }
+        ]);
       }).catch(function (err) { mine.running = false; toast(err.message, 5000); });
     }
     setTimeout(poll, FIX_POLL_MS);

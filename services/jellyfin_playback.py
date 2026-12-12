@@ -1003,7 +1003,8 @@ class JellyfinPlayback:
                     want_audio = pick
             kept_sub = nl_track_memory.recall(first["subtitle_tracks"], memory.get("subtitle"), source_row)
             if subtitle_index is None and not subs_off and (kept_sub or prefer.get("subtitles_on")):
-                track = kept_sub or pick_subtitle_track(first["subtitle_tracks"], prefer.get("subtitle_lang"))
+                track = kept_sub or pick_subtitle_track(first["subtitle_tracks"], prefer.get("subtitle_lang"),
+                                                        [a.get("language") for a in first["audio_tracks"]])
                 if track is not None:
                     if track.get("kind") == "image":
                         if not original_only and not copy_video_only:
