@@ -86,6 +86,9 @@ Copies the TV can't play smoothly go to the very end and are never the best pick
 TV chips only decode 4K in HEVC) and 60 or 50 frames a second. They say "may stutter on the TV". If those are
 the only copies, one tap refuses and you can still choose one from the list. The words are in
 `torrent_ranking.hard_to_play` in `config.yaml`.
+Release names can lie, so once a download lands the server also reads the file's real format. If it is 4K
+H.264 or more than 31 frames a second, the Downloads row says it may stutter on the TV, so you know to get
+another copy.
 Progress shows on the Downloads screen as usual. The links to the copies never leave the server.
 
 If no copy is found yet, it says so: new episodes often turn up a few hours after they air.
