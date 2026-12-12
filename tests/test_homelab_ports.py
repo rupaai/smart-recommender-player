@@ -33,6 +33,11 @@ check(
     config["env"].get("PROWLARR_URL") == "http://prowlarr:9696",
     "the app's PROWLARR_URL still points at http://prowlarr:9696",
 )
+allowed = str((prowlarr.get("env") or {}).get("PROWLARR__SERVER__ALLOWEDHOSTS") or "")
+check(
+    "prowlarr" in [h.strip() for h in allowed.replace(";", ",").split(",")],
+    "Prowlarr allows the host name the app calls it by (else every search gets HTTP 400)",
+)
 
 if not ok:
     sys.exit(1)
