@@ -111,6 +111,7 @@
     nextPromise: null,    // the next-episode lookup in flight (the native player wants the label up front)
     subStyle: { size: "M", background: "box", raise: 0 },   // P15, saved in the person's prefs (NLPrefs; localStorage is the fallback)
     subDelay: 0,          // P16, seconds; per file, so never saved
+    autoSubs: null,       // {sourceId}: subtitles mars is making for this file, followed for the "ready" note
     fix: null,            // a running "Fix timing" job this page follows: {id, file, index, sourceId, running, time_left}
     // M7a polish
     extras: null,         // {trickplay, chapters, segments, skip_intro, is_show} from /api/nl/player-extras
@@ -1092,10 +1093,12 @@
   // The subtitle file changed on mars: read the track list again (its URL carries the new version) and show it.
   // The delay goes back to 0, since the file itself now has the right timing. Like a downloaded subtitle, the TV
   // restarts the stream at the same spot (it reads subtitle files only when a stream starts); the web swaps the track.
-  function reloadSubtitleFile(index, message) {
+  function reloadSubtitleFile(index, message, fetched) {
     var pos = player.currentTime || 0;
     var resume = !player.paused;
-    return fetchPlay({ audio: S.audioIndex, subtitle: S.burnIndex >= 0 ? -1 : null, start: pos }).then(function (stream) {
+    var ready = fetched ? Promise.resolve(fetched)
+      : fetchPlay({ audio: S.audioIndex, subtitle: S.burnIndex >= 0 ? -1 : null, start: pos });
+    return ready.then(function (stream) {
       S.subDelay = 0;
       player.setSubtitleDelay(0);
       if (isNative || casting()) {
@@ -1108,6 +1111,7 @@
         S.stream.subtitle_tracks = stream.subtitle_tracks;
         renderTrackButtons();
         applyTextTracks();
+        if (S.textIndex !== index) { chooseSubtitle(index); }
       }
       toast(message, 8000);
     }).catch(function () { toast(message + " It shows the next time you play.", 8000); });
@@ -1243,6 +1247,50 @@
     applyFit();
     noteConversion(stream);
     if (isNative) { warmSubtitles(stream); }
+    watchAutoSubtitles(stream);
+  }
+
+  /* --------------------------- subtitles mars is making by itself (services/nl_auto_subtitles.py) */
+
+  // A film or episode with no subtitle in our language gets some from mars in the background. When it is still
+  // being done as playback starts, say how long; when it is done, switch the new subtitles on and say so.
+  var AUTO_POLL_MS = 20000;
+  function watchAutoSubtitles(stream) {
+    var st = stream.auto_subtitles;
+    var sourceId = stream.source_id;
+    if (!st || !sourceId || (st.state !== "waiting" && st.state !== "working")) { return; }
+    if (S.autoSubs && S.autoSubs.sourceId === sourceId) { return; }   // already following it (a reload)
+    var mine = { sourceId: sourceId };
+    S.autoSubs = mine;
+    var when = st.time_left ? " (" + st.time_left + " left)" : "";
+    toast(st.state === "waiting" ? "Mars will make subtitles for this soon" + when + ". Keep watching."
+      : "Mars is making subtitles for this" + when + ". Keep watching: they switch on by themselves.", 7000);
+    function poll() {
+      if (S.autoSubs !== mine || !S.stream || S.stream.source_id !== sourceId) { return; }
+      askJson("/api/nl/auto-subtitles/" + encodeURIComponent(sourceId)).then(function (j) {
+        if (S.autoSubs !== mine) { return; }
+        if (j.state === "waiting" || j.state === "working") { setTimeout(poll, AUTO_POLL_MS); return; }
+        S.autoSubs = null;
+        if (j.state === "done") { autoSubtitlesReady(j.message || "Subtitles are ready."); }
+        else if (j.state === "failed") { toast(j.message || "Mars couldn’t make subtitles for this one.", 7000); }
+      }).catch(function () { setTimeout(poll, AUTO_POLL_MS * 3); });
+    }
+    setTimeout(poll, AUTO_POLL_MS);
+  }
+  // The best new track: a downloaded subtitle matched to this copy, else mars's own AI subtitles.
+  function autoSubtitlesReady(message, attempt) {
+    attempt = attempt || 0;
+    var pos = player.currentTime || 0;
+    fetchPlay({ audio: S.audioIndex, subtitle: S.burnIndex >= 0 ? -1 : null, start: pos }).then(function (stream) {
+      var tracks = textTracksOf(stream);
+      var best = tracks.filter(function (t) { return t.ai === "timed"; })[0] || tracks.filter(function (t) { return t.ai === "generated"; })[0];
+      if (!best) {                                         // Jellyfin lists new files a moment later
+        if (attempt < 6) { setTimeout(function () { autoSubtitlesReady(message, attempt + 1); }, 5000); }
+        else { toast(message + " Pick them in the Subtitles menu.", 8000); }
+        return;
+      }
+      reloadSubtitleFile(best.index, message, stream);
+    }).catch(function () { toast(message + " Pick them in the Subtitles menu.", 8000); });
   }
   // TV: the first time a subtitle inside the file is asked for, Jellyfin reads through the whole file to pull it out,
   // so switching to it took seconds and the picture stuttered. A while after the film starts, fetch each text track

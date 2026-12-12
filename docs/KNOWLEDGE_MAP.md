@@ -202,6 +202,15 @@ Guide: [guides/playback.md](guides/playback.md).
 - **Files:** `services/nl_subtitle_sync.py` (`SubtitleSync`: options and estimates, the background job, backup, undo, `annotate()` marks tracks `fixable`/`fixed` and puts the file's version on its URL; `Tools`: ffmpeg, ffsubsync, `speech_match()`), routes in `web/routes/nl_play.py` (`GET`/`POST /api/nl/subtitle-fix/{source_id}`, `GET /api/nl/subtitle-fix/job/{id}`, `POST /api/nl/subtitle-fix/{source_id}/undo`), the track's file name in `extract_tracks()` (`services/jellyfin_playback.py`), page part in `static/nl/player.js` (`fixTimingItems()`, `openFixTiming()`, `followFix()`, `reloadSubtitleFile()`). ffmpeg is installed in the `Dockerfile`; ffsubsync is in `pyproject.toml`. Backups: `<data>/subtitle-sync/backups/<source id>/`.
 - **Settings:** `subtitle_sync:` in `config.yaml` / `homelab/config.yaml` (listening choices, disk speed, read cap, work time).
 - **Tests:** `tests/test_nl_subtitle_sync.py` (the last part runs real ffmpeg and ffsubsync on a made-up film when they are installed).
+- **Word way:** when mars already has the words of a film (from Automatic subtitles below), or can make them, Fix timing first matches each line to the words heard (`_by_words()`), and falls back to ffsubsync only when too few lines match.
+
+## Automatic subtitles (on mars)
+
+Guide: [guides/playback.md](guides/playback.md).
+- **What:** after a film or episode lands, with no English subtitle inside it or next to it, mars on its own (1) writes down what is said with Whisper (free, runs on mars; translates to English when the sound is in another language) and saves it as the "English · AI subtitles" track; (2) downloads a subtitle through Jellyfin's OpenSubtitles and lines each line up with the words heard, saved as "English · AI-timed" when enough lines matched. New items go first; older ones a few each night. One at a time, at low priority, while you keep watching. The player shows "Mars is making subtitles for this (N left)" when the film starts and switches the new track on by itself when done.
+- **Files:** `services/nl_auto_subtitles.py` (`AutoSubtitles`: what needs it, queue, night backlog, status, the job), `services/nl_transcribe.py` (Whisper in its own low-priority process), `services/nl_subtitle_words.py` (word matching `align()`, AI file names, languages, `.srt` writing), wiring in `web/state.py` and `server.py` (`start_auto_subtitles`), route `GET /api/nl/auto-subtitles/{source_id}` and `auto_subtitles` in the play answer (`web/routes/nl_play.py`), labels in `extract_tracks()` (`services/jellyfin_playback.py`), ranking in `pick_subtitle_track()` (built-in, then AI-timed, then AI subtitles, then other downloads), page part `watchAutoSubtitles()` / `autoSubtitlesReady()` in `static/nl/player.js`. faster-whisper is in `pyproject.toml`; the model downloads once to `<data>/whisper-models`. Done markers and words: `<data>/subtitle-sync/auto/`. The app's memory limit is 3g in `homelab.yaml`.
+- **Settings:** `auto_subtitles:` in `config.yaml` (off) / `homelab/config.yaml` (on, prod only): model, threads, night hours, backlog per night, minimum matched share.
+- **Tests:** `tests/test_nl_auto_subtitles.py`.
 
 ## Casting and the phone keyboard
 
@@ -295,6 +304,7 @@ Guide: [guides/training.md](guides/training.md).
 | keep more or fewer episodes ready, or stop auto-downloading episodes | `auto_episodes.episodes_ahead` / `enabled` in `homelab/config.yaml` |
 | change the streaming-service tabs or their country | `new_episodes.providers` and `watch_region` (country in `config.local.yaml`) |
 | let "Fix timing" listen longer or shorter, or read the disk faster | `subtitle_sync.choices_minutes`, `max_read_mb_per_second` in `homelab/config.yaml` |
+| turn automatic subtitles off, or change how many old titles get them each night | `auto_subtitles.enabled`, `backlog_per_night`, `night_hours` in `homelab/config.yaml` |
 | change the TV look | `static/nl/tv/tv.css` |
 | change the player controls | `static/nl/player.js` (logic in `player-extras.js`) |
 | change which files play untouched on the TV | `TV_PROFILE` in `services/device_profiles.py` |

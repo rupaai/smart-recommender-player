@@ -28,6 +28,8 @@ from fastapi.staticfiles import StaticFiles
 from services.admin_api import build_router as build_admin_router
 from services.media_cleanup import FIRST_RUN_DELAY, RUN_EVERY
 from services import nl_auto_episodes as auto_episodes_job
+from services import nl_auto_subtitles as auto_subtitles_job
+from services import nl_subtitle_sync as subtitle_sync_job
 from services import title_scores as title_scores_job
 from services.torrent_service import (
     downloads_store,
@@ -147,6 +149,31 @@ async def start_auto_episodes() -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"[AutoEpisodes] Look failed ({type(e).__name__}: {e}); trying again later.", flush=True)
             await asyncio.sleep(float(state.nl_auto_episodes.cfg["check_hours"]) * 3600)
+
+    asyncio.create_task(loop())
+
+
+@app.on_event("startup")
+async def start_auto_subtitles() -> None:
+    """Every few minutes, new films and episodes with no subtitle in our language get some, one at a time;
+    a few older ones each night (auto_subtitles: in the settings; prod only)."""
+    if not auto_subtitles_job.runs_here(state.auto_subtitles.cfg):
+        return
+    if not (state.transcriber.available() and subtitle_sync_job.tools_installed()):
+        print("[AutoSubs] Off: speech to text (faster-whisper) or ffmpeg isn't installed here.", flush=True)
+        return
+    state.auto_subtitles.start()
+
+    async def loop() -> None:
+        await asyncio.sleep(auto_subtitles_job.FIRST_RUN_DELAY)
+        while True:
+            try:
+                added = await asyncio.to_thread(state.auto_subtitles.scan)
+                if added["new"] or added["older"]:
+                    print(f"[AutoSubs] Queued {added['new']} new and {added['older']} older items.", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[AutoSubs] Look failed ({type(e).__name__}: {e}); trying again later.", flush=True)
+            await asyncio.sleep(float(state.auto_subtitles.cfg["check_minutes"]) * 60)
 
     asyncio.create_task(loop())
 

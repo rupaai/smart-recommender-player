@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from services.device_profiles import BROWSER_PROFILE, TV_PROFILE
 from services import nl_picture, nl_settings, nl_track_memory
 from services.nl_people import lang_key, pick_audio_index, pick_subtitle_track
+from services.nl_subtitle_words import ai_kind
 from services.jellyfin_service import JellyfinService
 
 PROXY_PREFIX = "/nl/jf/"
@@ -403,6 +404,10 @@ def extract_tracks(media_source: Dict[str, Any], jf_id: str, source_id: str, emb
             if st.get("IsExternal") and st.get("Path"):
                 # The file's own name (never its folder), so "Fix timing" can name it (services/nl_subtitle_sync.py).
                 track["file"] = str(st["Path"]).replace("\\", "/").rsplit("/", 1)[-1]
+                # Our own files (services/nl_auto_subtitles.py): "English · AI-timed", "English · AI subtitles".
+                track["ai"] = ai_kind(track["file"])
+                if track["ai"]:
+                    track["label"] += " \u00b7 " + ("AI-timed" if track["ai"] == "timed" else "AI subtitles")
             if embedded and not st.get("IsExternal"):
                 track["kind"] = "embedded"
                 track["order"] = embedded_seen
@@ -871,6 +876,16 @@ class JellyfinPlayback:
         if not results and self.subtitle_plugin_active() is False:
             raise SubtitleError("plugin_missing", PLUGIN_MISSING_MESSAGE, 409)
         return {"language": language, "language_name": language_name(language), "results": results}
+
+    def refresh_file(self, file_path: str) -> bool:
+        """Asks Jellyfin to look at one item again (new subtitle files next to it). False if it doesn't know it."""
+        jf_id = self.find_item_id(file_path)
+        if not jf_id or not valid_jellyfin_id(jf_id):
+            return False
+        status = self._send_status("POST", f"/Items/{jf_id}/Refresh", params={
+            "MetadataRefreshMode": "Default", "ImageRefreshMode": "None",
+            "ReplaceAllMetadata": "false", "ReplaceAllImages": "false"})
+        return status < 400
 
     def download_subtitle(self, item: Dict[str, Any], subtitle_id: str) -> None:
         """Ask Jellyfin to fetch one remote subtitle and save it next to the file. Raises SubtitleError."""

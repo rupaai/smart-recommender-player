@@ -46,7 +46,7 @@ generate_secrets: [ADMIN_TOKEN]
 # Secrets come as files in /run/secrets, not env vars, so they don't show in docker inspect.
 # services/homelab_secrets.py reads them at start-up. Needs Homelab with secrets_as (homelab #21).
 secrets_as: files
-memory: 2g
+memory: 3g                  # 2g before; automatic subtitles run speech to text (about 0.5 GB while it works)
 
 services:
   - name: jellyfin

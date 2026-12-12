@@ -30,6 +30,7 @@ config.yaml.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -42,6 +43,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from services.media_cleanup import _inside, related_files
+from services.nl_subtitle_words import ai_kind, align, file_language, lang3, to_srt
 
 TEXT_SUBTITLE_EXTS = (".srt", ".ass", ".ssa", ".vtt")
 _OFFSET = re.compile(r"offset seconds:\s*(-?\d+(?:\.\d+)?)")
@@ -80,6 +82,9 @@ def settings(config: Dict[str, Any]) -> Dict[str, Any]:
         "max_read_mb_per_second": number("max_read_mb_per_second", 20.0),
         "work_seconds_per_minute": number("work_seconds_per_minute", 3.0),
         "start_seconds": number("start_seconds", 10.0),
+        # Speech to text: processor seconds per minute of sound, and the share of lines that must match.
+        "transcribe_seconds_per_minute": number("transcribe_seconds_per_minute", 6.0),
+        "min_matched_share": number("min_matched_share", 0.4),
     }
 
 
@@ -141,6 +146,19 @@ def result_message(result: Dict[str, Any]) -> str:
     if not parts:
         return "Timing checked: it already matched the voices."
     return "Subtitle timing fixed: " + " and ".join(parts) + "."
+
+
+def words_message(result: Dict[str, Any]) -> str:
+    """The sentence after a word-by-word fix."""
+    parts = [f"Subtitle timing fixed: {pct(result['share'])} of its lines matched the words heard"]
+    shifts = result.get("shifts") or []
+    if len(shifts) == 2 and abs(shifts[1] - shifts[0]) >= 1.0:
+        parts.append(f"lines moved between {abs(shifts[0]):.1f} s and {abs(shifts[1]):.1f} s")
+    elif shifts and abs(shifts[0]) >= 0.05:
+        parts.append(f"moved {abs(shifts[0]):.1f} s {'earlier' if shifts[0] < 0 else 'later'}")
+    if result.get("dropped"):
+        parts.append(f"{result['dropped']} lines from scenes this copy doesn't have were taken out")
+    return "; ".join(parts) + "."
 
 
 def probe_duration(path: str) -> Optional[float]:
@@ -244,7 +262,9 @@ class SubtitleSync:
                  probe: Callable[[str], Optional[float]] = probe_duration,
                  available: Optional[Callable[[], bool]] = None,
                  clock: Callable[[], float] = time.time,
-                 background: bool = True) -> None:
+                 background: bool = True,
+                 transcriber: Any = None,
+                 heavy_lock: Optional[threading.Lock] = None) -> None:
         self.db = db
         self.roots = [os.path.abspath(r) for r in roots]
         self.dir = os.path.join(data_dir, "subtitle-sync")
@@ -257,6 +277,10 @@ class SubtitleSync:
         self.background = background
         self.jobs: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
+        # Speech to text (services/nl_transcribe.py), when installed: lines are matched to the words heard.
+        self.transcriber = transcriber
+        # One heavy job on mars at a time, shared with automatic subtitles (services/nl_auto_subtitles.py).
+        self.heavy = heavy_lock or threading.Lock()
 
     # --- which files ----------------------------------------------------------------------------------
 
@@ -277,7 +301,7 @@ class SubtitleSync:
             return None
         video = os.path.realpath(source["file_path"])
         subs = {os.path.basename(full): full for full, _ in files
-                if full != video and full.lower().endswith(TEXT_SUBTITLE_EXTS)}
+                if full != video and full.lower().endswith(TEXT_SUBTITLE_EXTS) and not ai_kind(os.path.basename(full))}
         return video, subs
 
     def _locate(self, source_id: int, file_name: str) -> Optional[Tuple[Dict[str, Any], str, str]]:
@@ -347,7 +371,7 @@ class SubtitleSync:
         for m in self.cfg["choices_minutes"]:
             if m and duration and m * 60 >= duration:
                 continue                                    # longer than the film: "whole" covers it
-            secs = estimate_seconds(size, duration, m, self.cfg)
+            secs = self._estimate(source_id, _sub, size, duration, m)
             choices.append({"minutes": m, "label": whole if m == 0 else f"First {m} minutes",
                             "seconds": round(secs), "time": time_label(secs)})
         running = next((j for j in self.jobs.values() if j["state"] == "running"), None)
@@ -390,7 +414,7 @@ class SubtitleSync:
                 size = os.path.getsize(video)
             except OSError:
                 return None
-            estimate = estimate_seconds(size, self.probe(video), minutes, self.cfg)
+            estimate = self._estimate(source_id, sub, size, self.probe(video), minutes)
             job = {"id": uuid.uuid4().hex[:12], "state": "running", "source_id": source_id, "file": file_name,
                    "minutes": minutes, "estimate": estimate, "started": self.clock(), "video": video, "sub": sub,
                    "size": size}
@@ -416,6 +440,57 @@ class SubtitleSync:
         film_rate = size / duration                        # bytes per second of film
         return max(1.0, cap * 1_000_000 / film_rate) if film_rate > 0 else None
 
+    # --- the word way: lines matched to what was heard (services/nl_subtitle_words.py) -----------------
+
+    def transcript_path(self, source_id: int) -> str:
+        """Where the whole film's words are kept (written by automatic subtitles, or by a whole-film fix)."""
+        return os.path.join(self.dir, "transcripts", f"{int(source_id)}.json")
+
+    def _cached_transcript(self, source_id: int) -> Optional[Dict[str, Any]]:
+        try:
+            with open(self.transcript_path(source_id), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _words_way(self, source_id: int, sub: str) -> bool:
+        """SRT files can be matched word by word when the words are known or can be heard."""
+        if not sub.lower().endswith(".srt"):
+            return False
+        return os.path.exists(self.transcript_path(source_id)) or bool(self.transcriber and self.transcriber.available())
+
+    def _estimate(self, source_id: int, sub: str, size: int, duration: Optional[float], minutes: int) -> float:
+        if self._words_way(source_id, sub) and os.path.exists(self.transcript_path(source_id)):
+            return self.cfg["start_seconds"] + 5                # the words are already known
+        secs = estimate_seconds(size, duration, minutes, self.cfg)
+        if self._words_way(source_id, sub):
+            total = float(duration) if duration else 7200.0
+            listen = total if minutes <= 0 else min(total, minutes * 60.0)
+            secs += self.cfg["transcribe_seconds_per_minute"] * listen / 60.0
+        return secs
+
+    def _by_words(self, job: Dict[str, Any], wav: str, tmp_dir: str, timeout: float) -> Optional[Dict[str, Any]]:
+        """Matches the subtitle to the words heard; the result, or None when this way can't decide."""
+        transcript = self._cached_transcript(job["source_id"])
+        if transcript is None:
+            if not os.path.exists(wav):
+                self.tools.extract_audio(job["video"], wav, job["minutes"] * 60 or None,
+                                         self._read_rate(job["video"], job["size"]), timeout)
+            transcript = self.transcriber.run(wav, os.path.join(tmp_dir, "words.json"), False, timeout)
+            if not job["minutes"]:                          # the whole film: keep it for next time
+                os.makedirs(os.path.dirname(self.transcript_path(job["source_id"])), exist_ok=True)
+                with open(self.transcript_path(job["source_id"]), "w", encoding="utf-8") as f:
+                    json.dump(transcript, f)
+        spoken = lang3(transcript.get("language"))
+        written = file_language(os.path.basename(job["sub"]))
+        if transcript.get("translated") or (written and spoken and written != spoken):
+            return None                                     # words in another language can't be matched
+        from services.nl_auto_subtitles import subtitle_lines
+        lines = subtitle_lines(job["sub"])
+        result = align(lines, [tuple(w) for w in transcript.get("words") or []])
+        result["lines_in"] = lines
+        return result
+
     def _run(self, job: Dict[str, Any]) -> None:
         sub = job["sub"]
         tmp_dir = tempfile.mkdtemp(prefix="nl-subsync-")
@@ -426,8 +501,21 @@ class SubtitleSync:
         try:
             print(f"[NL] subtitle fix {job['id']}: {os.path.basename(sub)}, listening to "
                   f"{str(job['minutes']) + ' min' if job['minutes'] else 'all of it'}, estimate {round(job['estimate'])} s", flush=True)
-            self.tools.extract_audio(job["video"], wav, listen, self._read_rate(job["video"], job["size"]), timeout)
-            code, log = self.tools.sync(wav, sub, out, timeout)
+            with self.heavy:
+                job["started"] = self.clock()
+                if self._words_way(job["source_id"], sub):
+                    by_words = self._by_words(job, wav, tmp_dir, timeout)
+                    if by_words is not None and by_words["share"] >= self.cfg["min_matched_share"]:
+                        self._keep(job, to_srt(by_words["lines"]), out)
+                        job["matched_share"] = by_words["share"]
+                        self._finish(job, "done", words_message(by_words))
+                        return
+                    if by_words is not None:
+                        print(f"[NL] subtitle fix {job['id']}: words matched {pct(by_words['share'])} of lines; "
+                              "trying the voices", flush=True)
+                if not os.path.exists(wav):
+                    self.tools.extract_audio(job["video"], wav, listen, self._read_rate(job["video"], job["size"]), timeout)
+                code, log = self.tools.sync(wav, sub, out, timeout)
             result = parse_result(log)
             if code != 0 or (result["changed"] and (not os.path.exists(out) or os.path.getsize(out) == 0)):
                 tail = " ".join(log.split())[-300:]
@@ -443,11 +531,7 @@ class SubtitleSync:
                     result["changed"] = False              # the check says it got no better: keep the original
                     result["worse"] = True
             if result["changed"]:
-                backup = self._backup_path(job["source_id"], job["file"])
-                if not os.path.exists(backup):              # keep the very first original
-                    os.makedirs(os.path.dirname(backup), exist_ok=True)
-                    shutil.copy2(sub, backup)
-                shutil.copyfile(out, sub)
+                self._keep(job, None, out)
             job["offset_seconds"] = result["offset_seconds"]
             job["scale"] = result["scale"]
             message = result_message(result)
@@ -462,6 +546,18 @@ class SubtitleSync:
             self._finish(job, "failed", "Mars couldn't fix this subtitle's timing. Use + or − instead.")
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _keep(self, job: Dict[str, Any], text: Optional[str], out: str) -> None:
+        """Backs up the very first original, then puts the fixed subtitle in its place."""
+        sub = job["sub"]
+        backup = self._backup_path(job["source_id"], job["file"])
+        if not os.path.exists(backup):
+            os.makedirs(os.path.dirname(backup), exist_ok=True)
+            shutil.copy2(sub, backup)
+        if text is not None:
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(text)
+        shutil.copyfile(out, sub)
 
     def _finish(self, job: Dict[str, Any], state: str, message: str) -> None:
         job["message"] = message

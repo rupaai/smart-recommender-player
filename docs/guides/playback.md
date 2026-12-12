@@ -63,6 +63,21 @@ Android video player) plays it, with the extra pieces needed for remuxes:
   up, and the message shows both numbers. "Undo timing fix" puts the original back. While a film
   plays, the fix reads the disk at most 20 MB/s (`subtitle_sync.max_read_mb_per_second`) so the
   film keeps enough room. Subtitles inside the film can't be fixed here (they are already in time).
+  When mars already has the film's words (see below), it matches each line to the words instead.
+- **Automatic subtitles (no English subtitle at all):** after a film or episode shows up in the
+  library, mars checks for an English subtitle. If there is none, on its own it:
+  1. listens to the whole soundtrack with Whisper (a free speech-to-text program on mars) and writes
+     down every word with the second it was said. Foreign films are translated into English. This
+     is the **"English · AI subtitles"** track: right timing, rougher wording.
+  2. downloads a subtitle from OpenSubtitles and lines it up word by word: a run of two or more
+     matching words moves a line to where those words were said; lines between matches keep their
+     spacing; lines that match nowhere (a scene this copy doesn't have) are dropped. If at least 40%
+     of lines matched, it saves **"English · AI-timed"**: good wording, this copy's timing.
+  You can watch while it works. When you start the film, a note says how long is left; when it is
+  done, another says so and the new track switches on (on the TV the stream restarts at the same
+  spot). Newly added items go first; older ones a few per night (`auto_subtitles:` in
+  `homelab/config.yaml`). Subtitle order when you turn subtitles on: inside the video, AI-timed,
+  AI subtitles, other downloads.
 - **Buffering:** the TV keeps about 15 seconds ahead in memory for a 92 Mbps remux (the TV
   has only 1.8 GB of memory). The home Wi-Fi measured 294 Mbps, plenty for that.
 - **Skip back:** the TV also keeps what was just played in memory, as much as its free memory
