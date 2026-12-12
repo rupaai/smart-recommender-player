@@ -23,26 +23,35 @@ def check(label, condition, detail=""):
         failures.append(label)
 
 
+MB = 1024 ** 2
 root = tempfile.mkdtemp()
 movies = os.path.join(root, "Movies")
 dl = os.path.join(root, "downloads")
 os.makedirs(movies)
 os.makedirs(dl)
 with open(os.path.join(movies, "a.mkv"), "wb") as f:
-    f.truncate(2 * GB)  # sparse: counts as 2 GB without writing it
-cfg = {"media_folders": [movies, dl], "torrent": {"download_dir": dl, "max_media_gb": 10, "min_free_gb": 0}}
+    f.write(b"x" * (2 * MB))  # a finished file: really on the disk
+# Sizes in MB: the limits take fractions of a GB.
+cfg = {"media_folders": [movies, dl], "torrent": {"download_dir": dl, "max_media_gb": 10 * MB / GB, "min_free_gb": 0}}
 
 print("media size")
-check("nested/duplicate folders are counted once", media_bytes([movies, dl, movies]) == 2 * GB)
+check("nested/duplicate folders are counted once", media_bytes([movies, dl, movies]) == 2 * MB)
+part = os.path.join(dl, "part.mkv")
+with open(part, "wb") as f:  # the downloader makes the file at its final size and fills it in
+    f.write(b"x" * MB)
+    f.truncate(6 * MB)
+check("an unfinished file counts what it holds, not its final size", media_bytes([dl]) == MB, media_bytes([dl]))
 
 print("cap")
-check("fits under the cap", check_download(cfg, 5 * GB) is None)
-msg = check_download(cfg, 9 * GB)
-check("over the cap is refused with a reason", bool(msg) and "10 GB limit" in msg, msg)
-busy = {7: {"status": "downloading", "total_size": 6 * GB, "downloaded": 1 * GB}}
-check("in-progress downloads count in full", check_download(cfg, 4 * GB, busy) is not None)
-check("a download is not counted against itself", check_download(cfg, 4 * GB, busy, exclude_id=7) is None)
-check("errored downloads are ignored", check_download(cfg, 4 * GB, {7: {"status": "error", "total_size": 6 * GB}}) is None)
+check("fits under the cap", check_download(cfg, 2 * MB) is None)
+msg = check_download(cfg, 9 * MB)
+check("over the cap is refused with a reason", bool(msg) and "media limit" in msg and "may still have room" in msg, msg)
+busy = {7: {"status": "downloading", "total_size": 6 * MB, "downloaded": 1 * MB}}
+# library 2 + written 1 + still to come 5 = 8; 3 more goes over 10, 2 more fits
+check("in-progress downloads count in full", check_download(cfg, 3 * MB, busy) is not None)
+check("in-progress downloads count only once", check_download(cfg, 2 * MB, busy) is None, check_download(cfg, 2 * MB, busy))
+check("a download is not counted against itself", check_download(cfg, 4 * MB, busy, exclude_id=7) is None)
+check("errored downloads are ignored", check_download(cfg, 4 * MB, {7: {"status": "error", "total_size": 6 * MB}}) is None)
 cfg["torrent"]["max_media_gb"] = 0
 check("max_media_gb 0 means no cap", check_download(cfg, 500 * GB) is None)
 
