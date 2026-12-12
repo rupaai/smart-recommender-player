@@ -48,6 +48,10 @@ Android video player) plays it, with the extra pieces needed for remuxes:
   them? Press + (each line comes later). Words come after the voice? Press − (lines come sooner).
   Each press is 0.25 s. The row says which way it is set ("words later"), and a hint under it
   repeats the rule. The delay belongs to one file and starts at 0 for the next one.
+- **Which subtitle starts:** with subtitles on, a subtitle inside the video beats a downloaded file in the
+  same language (the one inside was made for this copy; a downloaded one may be for another cut). A subtitle
+  inside the video with no language label counts as your language when all the video's sound is in it.
+  What you picked for a title last time still wins (`pick_subtitle_track()` in `services/nl_people.py`).
 - **Fix timing (a downloaded subtitle that is off):** Subtitles, then Subtitle settings, then
   Fix timing. Pick how much mars listens to: the first 10 or 20 minutes, or the whole film. Each
   choice says about how long it takes (mostly reading the film from the disk: an episode is under

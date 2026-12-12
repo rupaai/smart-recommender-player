@@ -368,17 +368,32 @@ def pick_audio_index(tracks: Iterable[Dict[str, Any]], lang: Optional[str]) -> O
     return matches[0]["index"]
 
 
-def pick_subtitle_track(tracks: Iterable[Dict[str, Any]], lang: Optional[str]) -> Optional[Dict[str, Any]]:
+def pick_subtitle_track(tracks: Iterable[Dict[str, Any]], lang: Optional[str],
+                        audio_langs: Optional[Iterable[Any]] = None) -> Optional[Dict[str, Any]]:
     """The best subtitle track in the preferred language: full subtitles before forced-only, text before
-    pictures (no burning-in needed), the file's default first, SDH last."""
+    pictures (no burning-in needed), one inside the video before a downloaded file (it was made for this very
+    copy; a downloaded one may be for another cut, New Girl's pilot was 2 min off), the file's default first,
+    SDH last. `audio_langs`: the file's sound languages. When every one is the wanted language, a subtitle
+    inside the video with no language label counts as that language too (New Girl's own track has none)."""
     want = lang_key(lang)
     if not want:
         return None
-    matches = [t for t in tracks if lang_key(t.get("language")) == want]
+    tracks = list(tracks)
+    sounds = {lang_key(a) for a in (audio_langs or []) if lang_key(a)}
+    unlabelled_ok = sounds == {want}
+
+    def matches_lang(t: Dict[str, Any]) -> bool:
+        key = lang_key(t.get("language"))
+        if key:
+            return key == want
+        return unlabelled_ok and not t.get("is_external")
+
+    matches = [t for t in tracks if matches_lang(t)]
     if not matches:
         return None
     matches.sort(key=lambda t: (
-        bool(t.get("is_forced")), bool(t.get("picture", t.get("kind") == "image")), bool(t.get("is_hearing_impaired")), not t.get("is_default"),
+        bool(t.get("is_forced")), bool(t.get("picture", t.get("kind") == "image")), bool(t.get("is_external")),
+        bool(t.get("is_hearing_impaired")), not lang_key(t.get("language")), not t.get("is_default"),
     ))
     return matches[0]
 
