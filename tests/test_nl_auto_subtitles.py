@@ -216,6 +216,19 @@ auto.scan()
 check("...and not twice", sum(1 for j in auto.queue if j["source_id"] == old_id) == 1)
 night[0] = False
 
+rows = [
+    {"id": 1, "title": "amelie", "season_number": None, "episode_number": None},
+    {"id": 2, "title": "scrubs", "season_number": 1, "episode_number": 2},
+    {"id": 3, "title": "new girl", "season_number": 1, "episode_number": 2},
+    {"id": 4, "title": "scrubs", "season_number": 1, "episode_number": 1},
+    {"id": 5, "title": "new girl", "season_number": 1, "episode_number": 1},
+    {"id": 6, "title": "heat", "season_number": None, "episode_number": None},
+]
+auto.cfg["first"] = nas.settings({"auto_subtitles": {"first": ["New Girl", "Scrubs"]}})["first"]
+check("older ones: named titles first, in order, episodes in order; the rest newest first",
+      [r["id"] for r in auto._backlog_order(rows)] == [5, 3, 4, 2, 1, 6])
+auto.cfg["first"] = []
+
 st = auto.status(plain_id)
 check("status while waiting: time left", st and st["state"] == "waiting" and st["time_left"], st)
 check("an older item has no popup in the day", auto.status(old_id) is None)

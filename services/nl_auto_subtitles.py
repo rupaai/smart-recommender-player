@@ -74,6 +74,8 @@ def settings(config: Dict[str, Any]) -> Dict[str, Any]:
         "transcribe_seconds_per_minute": number("transcribe_seconds_per_minute", 6.0),
         "min_matched_share": number("min_matched_share", 0.4),
         "download_subtitle": bool(raw.get("download_subtitle", True)),
+        "first": [str(t).strip().lower() for t in (raw.get("first") or []) if str(t).strip()]
+        if isinstance(raw.get("first"), list) else [],
     }
 
 
@@ -234,9 +236,12 @@ class AutoSubtitles:
             room = self.cfg["backlog_per_night"] - self._backlog_count
             if room > 0:
                 with self.db.get_connection() as conn:
-                    older = [r["id"] for r in conn.execute(
-                        "SELECT id FROM media_sources WHERE created_at < datetime('now', ?) ORDER BY created_at DESC",
-                        (f"-{int(self.cfg['new_days'] * 24)} hours",))]
+                    rows = conn.execute(
+                        "SELECT s.id, LOWER(COALESCE(i.title, '')) AS title, s.season_number, s.episode_number"
+                        " FROM media_sources s LEFT JOIN media_items i ON i.id = s.media_item_id"
+                        " WHERE s.created_at < datetime('now', ?) ORDER BY s.created_at DESC",
+                        (f"-{int(self.cfg['new_days'] * 24)} hours",)).fetchall()
+                older = [r["id"] for r in self._backlog_order(rows)]
                 for sid in older:
                     if room <= 0:
                         break
@@ -254,6 +259,19 @@ class AutoSubtitles:
                         self._backlog_count += 1
                         room -= 1
         return added
+
+    def _backlog_order(self, rows: List[Any]) -> List[Any]:
+        """Titles named in `first` go first, in that order, episodes in order; the rest newest first."""
+        first = self.cfg.get("first") or []
+
+        def key(pair: Tuple[int, Any]) -> Tuple[int, int, int, int]:
+            n, r = pair
+            rank = first.index(r["title"]) if r["title"] in first else len(first)
+            if rank < len(first):
+                return (rank, r["season_number"] or 0, r["episode_number"] or 0, n)
+            return (rank, 0, 0, n)
+
+        return [r for _n, r in sorted(enumerate(rows), key=key)]
 
     def _next(self) -> Optional[Dict[str, Any]]:
         with self._lock:

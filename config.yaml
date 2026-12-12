@@ -169,6 +169,7 @@ auto_subtitles:
   transcribe_seconds_per_minute: 6  # for the time estimate: processor seconds per minute of film
   min_matched_share: 0.4            # a downloaded subtitle is kept only if this share of its lines matched
   download_subtitle: true           # also fetch and match a human subtitle from OpenSubtitles
+  first: []                    # older titles done before the rest, in this order (names as in the library)
 
 # libtorrent configuration
 torrent:

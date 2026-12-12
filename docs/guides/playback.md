@@ -75,7 +75,8 @@ Android video player) plays it, with the extra pieces needed for remuxes:
      of lines matched, it saves **"English · AI-timed"**: good wording, this copy's timing.
   You can watch while it works. When you start the film, a note says how long is left; when it is
   done, another says so and the new track switches on (on the TV the stream restarts at the same
-  spot). Newly added items go first; older ones a few per night (`auto_subtitles:` in
+  spot). Newly added items go first; older ones a few per night, starting with the titles in
+  `auto_subtitles.first` (New Girl, then Scrubs, episodes in order) (`auto_subtitles:` in
   `homelab/config.yaml`). Subtitle order when you turn subtitles on: inside the video, AI-timed,
   AI subtitles, other downloads.
 - **Buffering:** the TV keeps about 15 seconds ahead in memory for a 92 Mbps remux (the TV
