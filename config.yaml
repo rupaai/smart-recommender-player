@@ -96,6 +96,10 @@ torrent_ranking:
   best_pick:              # the copy one-tap Download takes: best quality that still has decent seeders
     min_seeders: 10       # decent = at least min_seeders + per_gb x size in GB
     per_gb: 0.25          # (an 80 GB remux needs 30 seeders, a 2 GB episode 11)
+  hard_to_play:           # copies the TV can't play smoothly: scored x multiplier, listed last, never the one-tap pick
+    multiplier: 0.1       # (2026-12-12: a 4K H.264 60 fps Lord of the Rings dropped thousands of frames on the TV)
+    words: [60fps, 60 fps, 50fps, 50 fps, hfr]   # any copy with one of these words in its name
+    words_4k: [x264, h264, h 264, avc]          # only 4K copies: TV chips decode 4K in HEVC, not H.264
 
 # Northern Lights "New & popular" (services/nl_new_episodes.py): new episodes of your shows and popular
 # shows still airing, with one-tap download. Uses TMDB only (free). Every key is optional.

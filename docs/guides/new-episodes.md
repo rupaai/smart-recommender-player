@@ -82,6 +82,10 @@ of the same quality the bigger file goes first (a remux beats a smaller encode),
 its quality (often a fake) goes last. If no copy has decent seeders, "Best match" order is used. One tap starts
 the best pick; "Other copies" shows the full list, with "Best pick" and "few for this size" marked. Change the
 numbers in `torrent_ranking.best_pick` in `config.yaml`.
+Copies the TV can't play smoothly go to the very end and are never the best pick: 4K in H.264 (x264, AVC;
+TV chips only decode 4K in HEVC) and 60 or 50 frames a second. They say "may stutter on the TV". If those are
+the only copies, one tap refuses and you can still choose one from the list. The words are in
+`torrent_ranking.hard_to_play` in `config.yaml`.
 Progress shows on the Downloads screen as usual. The links to the copies never leave the server.
 
 If no copy is found yet, it says so: new episodes often turn up a few hours after they air.

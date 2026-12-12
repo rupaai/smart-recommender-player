@@ -19,7 +19,8 @@
 
   function copyLine(c) {
     return [c.quality, c.is_pack ? "season pack" : "", c.size,
-      c.seeds + (c.seeds_ok === false ? " sharing, few for this size" : " sharing")].filter(Boolean).join(" · ");
+      c.seeds + (c.seeds_ok === false ? " sharing, few for this size" : " sharing"),
+      c.hard_to_play ? "may stutter on the TV" : ""].filter(Boolean).join(" · ");
   }
 
   function copiesUrl(kind, tmdbId, season, episode) {
@@ -124,7 +125,7 @@
           return;
         }
         copies.forEach(function (c) {
-          var li = row(el("li", p + "-get-copy" + (c.best_pick ? " is-best" : "") + (c.seeds_ok === false ? " is-thin" : "")),
+          var li = row(el("li", p + "-get-copy" + (c.best_pick ? " is-best" : "") + (c.seeds_ok === false || c.hard_to_play ? " is-thin" : "")),
             rowName + "-" + c.copy_id);
           li.appendChild(getButton(c.best_pick ? "Get best pick" : "Get", "Download " + c.name + ", " + copyLine(c),
             payload(kind, tmdbId, season, episode, c.copy_id), msg, what, c.best_pick));
