@@ -1,5 +1,5 @@
 """
-Offline tests: downloads survive a restart (stored requests, resumed at start-up, orphan staging folders removed),
+Offline tests: downloads survive a restart (stored requests, resumed at start-up, orphan staging folders removed, stopped downloads' leftovers removed after some hours),
 staging folders carry the environment name, finishing one download keeps the others' .ltresume files, and the
 app starts without a media folder.
 
@@ -91,6 +91,32 @@ def run(tmp):
     check("prod also removes its old unprefixed orphans (id_<n> and download_<id>)",
           removed == ["id_55", "prod-download_ccc3"] and os.path.isdir(os.path.join(downloads, "download_aaa1")), removed)
     os.environ.pop("HOMELAB_ENV")
+
+    print("leftovers of stopped downloads go after some hours")
+    import time
+    for name in ("download_run1", "download_stop2", "download_new3"):
+        os.makedirs(os.path.join(downloads, name), exist_ok=True)
+        with open(os.path.join(downloads, name, "part.mkv"), "wb") as f:
+            f.write(b"x")
+    old = time.time() - 7 * 3600
+    for name in ("download_run1", "download_stop2"):
+        for p in (os.path.join(downloads, name, "part.mkv"), os.path.join(downloads, name)):
+            os.utime(p, (old, old))
+    check("0 hours keeps everything", dl.remove_stopped_leftovers(set(), 0) == [])
+    removed = dl.remove_stopped_leftovers({"run1"}, 6)
+    left = set(os.listdir(downloads))
+    check("a stopped download untouched for 6 hours is removed", "download_stop2" in removed and "download_stop2" not in left, removed)
+    check("a running download stays, however old", "download_run1" in left)
+    check("a recently stopped download stays", "download_new3" in left)
+    check("other names and .ltresume files stay", {"other", "abc.ltresume"} <= left, left)
+    state.downloads_store.clear()
+    state.downloads_store["new3"] = {"status": "downloading"}
+    state.downloads_store["run1"] = {"status": "error"}
+    state.downloads_store["xx"] = {"status": "torrent_status.downloading"}
+    check("running ids: active in memory (libtorrent's long name too), not failed ones",
+          {"new3", "xx"} <= server.running_download_ids() and "run1" not in server.running_download_ids(),
+          server.running_download_ids())
+    state.downloads_store.clear()
 
     print("finishing one download keeps the others' resume files")
     for h in ("aaaa", "bbbb"):

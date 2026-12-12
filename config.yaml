@@ -184,6 +184,9 @@ torrent:
   # folders + downloads over max_media_gb (0 = no cap) or leave less than min_free_gb free.
   max_media_gb: 0
   min_free_gb: 20
+  # Partial files of a stopped, failed or refused download are deleted once untouched this many
+  # hours (checked hourly; 0 = keep them). Retry after that starts from the beginning.
+  leftover_hours: 6
 
   # Additional libtorrent settings
   settings:
