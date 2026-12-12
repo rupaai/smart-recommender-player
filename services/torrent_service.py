@@ -1580,8 +1580,11 @@ class TorrentDownloader:
                 # Disk guard: checked once, as soon as the size is known.
                 if has_meta and total_wanted > 0 and not disk_checked:
                     disk_checked = True
+                    # Only what is still to come: a resumed download's finished part is
+                    # already on the disk and counted there.
                     refusal = check_download(
-                        self.config, total_wanted, downloads_store, exclude_id=download_id
+                        self.config, max(0, total_wanted - total_done), downloads_store,
+                        exclude_id=download_id,
                     )
                     if refusal:
                         downloads_store[download_id] = {
