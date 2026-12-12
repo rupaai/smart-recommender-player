@@ -77,6 +77,36 @@ async def resume_downloads() -> None:
         print(f"[Downloader] Could not resume downloads ({e}); server continues.", flush=True)
 
 
+LEFTOVER_CHECK_EVERY = 3600   # seconds between checks for stopped downloads' leftover files
+
+
+def running_download_ids() -> set:
+    """Downloads still going (in memory, or started and not yet ended in the database)."""
+    running = {str(k) for k, d in list(downloads_store.items())
+               if str(d.get("status") or "").split(".")[-1] not in ("error", "cancelled", "completed")}
+    return running | {str(r["download_id"]) for r in state.download_requests.unfinished()}
+
+
+def remove_stopped_leftovers() -> list:
+    hours = float((state.config.get("torrent") or {}).get("leftover_hours", 6) or 0)
+    return state.torrent_downloader.remove_stopped_leftovers(running_download_ids(), hours)
+
+
+@app.on_event("startup")
+async def start_leftover_cleanup() -> None:
+    """Every hour, deletes the partial files of downloads that were stopped or failed some hours ago
+    (torrent.leftover_hours), so they don't eat into the media limit."""
+    async def loop() -> None:
+        while True:
+            await asyncio.sleep(LEFTOVER_CHECK_EVERY)
+            try:
+                await asyncio.to_thread(remove_stopped_leftovers)
+            except Exception as e:  # noqa: BLE001
+                print(f"[Downloader] Leftover cleanup skipped ({e}); trying again in an hour.", flush=True)
+
+    asyncio.create_task(loop())
+
+
 @app.on_event("startup")
 async def relink_show_files() -> None:
     """Puts show files that were attached to an older show with the same name (Scrubs 2001 instead of

@@ -1129,31 +1129,58 @@ class TorrentDownloader:
     def _staging_path(self, download_id: str) -> str:
         return os.path.join(self.download_dir, f"{self.staging_prefix}download_{download_id}")
 
+    def _own_staging_folders(self) -> List[tuple]:
+        """(name, path, download id or None) of this environment's staging folders. Older names are prod's
+        (or an unset environment's) leftovers: no environment in the name, and before downloads had their
+        own id, id_<n>, which no stored download can own (id None)."""
+        env = os.getenv("HOMELAB_ENV", "").strip()
+        own = re.compile(rf"^{re.escape(self.staging_prefix)}download_([\w-]+)$")
+        old_id = re.compile(r"^id_\d+$") if env in ("", "prod") else None
+        old_dl = re.compile(r"^download_([\w-]+)$") if env == "prod" else None
+        try:
+            names = os.listdir(self.download_dir)
+        except OSError:
+            return []
+        found = []
+        for name in names:
+            path = os.path.join(self.download_dir, name)
+            if not os.path.isdir(path):
+                continue
+            m = own.match(name) or (old_dl.match(name) if old_dl else None)
+            if m:
+                found.append((name, path, m.group(1)))
+            elif old_id and old_id.match(name):
+                found.append((name, path, None))
+        return found
+
     def remove_orphan_staging(self, owned_ids: Set[str]) -> List[str]:
         """Deletes this environment's staging folders that no stored download owns (left by a crash or a
         restart that lost the download). Other environments' folders and the .ltresume files stay."""
         removed: List[str] = []
-        env = os.getenv("HOMELAB_ENV", "").strip()
-        own = re.compile(rf"^{re.escape(self.staging_prefix)}download_([\w-]+)$")
-        # Older names are prod's (or an unset environment's) leftovers: no environment in the name, and
-        # before downloads had their own id, id_<n>. No stored download can own those.
-        old = [re.compile(r"^id_\d+$")] if env in ("", "prod") else []
-        if env == "prod":
-            old.append(re.compile(r"^download_([\w-]+)$"))
-        try:
-            names = os.listdir(self.download_dir)
-        except OSError:
-            return removed
-        for name in names:
-            path = os.path.join(self.download_dir, name)
-            m = own.match(name) or next((p.match(name) for p in old if p.match(name)), None)
-            if not m or not os.path.isdir(path):
-                continue
-            if m.groups() and m.group(1) in owned_ids:
+        for name, path, did in self._own_staging_folders():
+            if did is not None and did in owned_ids:
                 continue
             shutil.rmtree(path, ignore_errors=True)
             removed.append(name)
             print(f"[Downloader] Removed orphan staging folder: {path}", flush=True)
+        return removed
+
+    def remove_stopped_leftovers(self, running_ids: Set[str], hours: float, now: Optional[float] = None) -> List[str]:
+        """Deletes the partial files of downloads that were stopped, failed or refused, once nothing in
+        their folder has changed for `hours` (torrent.leftover_hours; 0 = never). Running downloads stay.
+        Retry after that starts the download from the beginning."""
+        if not hours or hours <= 0:
+            return []
+        cutoff = (now if now is not None else time.time()) - hours * 3600
+        removed: List[str] = []
+        for name, path, did in self._own_staging_folders():
+            if did is not None and did in running_ids:
+                continue
+            if _newest_change(path) > cutoff:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+            removed.append(name)
+            print(f"[Downloader] Removed leftovers of a stopped download: {path}", flush=True)
         return removed
 
     def _resume_file_for(self, info_hash: str) -> str:
@@ -1682,6 +1709,18 @@ class TorrentDownloader:
 # ===========================================================================
 # Helpers
 # ===========================================================================
+def _newest_change(path: str) -> float:
+    """Latest change time of a folder or anything in it."""
+    newest = 0.0
+    for root, _dirs, files in os.walk(path):
+        for name in [root] + [os.path.join(root, f) for f in files]:
+            try:
+                newest = max(newest, os.lstat(name).st_mtime)
+            except OSError:
+                pass
+    return newest
+
+
 def _format_size(size_bytes: int) -> str:
     """Returns a human-readable file size string."""
     if size_bytes < 1024:
