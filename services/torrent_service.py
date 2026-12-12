@@ -493,7 +493,9 @@ class ProwlarrSearcher:
             print("[Searcher] Prowlarr 401: PROWLARR_API_KEY invalid — falling back.", flush=True)
             return []
         if resp.status_code != 200:
-            print(f"[Searcher] Prowlarr HTTP {resp.status_code} — falling back.", flush=True)
+            hint = (" Prowlarr may be refusing the host name in PROWLARR_URL: add it to Allowed Hosts"
+                    " (PROWLARR__SERVER__ALLOWEDHOSTS in homelab.yaml)." if resp.status_code == 400 else "")
+            print(f"[Searcher] Prowlarr HTTP {resp.status_code} — falling back.{hint}", flush=True)
             return []
         try:
             items = resp.json() or []
