@@ -167,6 +167,9 @@ torrent:
   # Disk guard (services/disk_guard.py): the server's media is capped at 500 GB for now.
   max_media_gb: 500
   min_free_gb: 20
+  # Partial files of a stopped, failed or refused download are deleted once untouched this many
+  # hours (checked hourly; 0 = keep them). Retry after that starts from the beginning.
+  leftover_hours: 6
 
   # Additional libtorrent settings
   settings:
