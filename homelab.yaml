@@ -58,7 +58,10 @@ services:
     memory: 4g
   - name: prowlarr
     image: lscr.io/linuxserver/prowlarr:version-2.6.5.5623
-    env: {PUID: "1000", PGID: "1000"}
+    # Prowlarr refuses (HTTP 400) any host name not in its Allowed Hosts list once that list is set in its
+    # settings; the app calls it as "prowlarr" (2026-12-12: every search came back empty). This keeps that
+    # name allowed whatever the settings page says. localhost (the SSH tunnel) is always allowed.
+    env: {PUID: "1000", PGID: "1000", PROWLARR__SERVER__ALLOWEDHOSTS: "prowlarr"}
     data: [{name: prowlarr-config, path: /config}]
     # No ports: only the app reaches it, at http://prowlarr:9696. Open its page with the SSH tunnel in docs/guides/deployment.md.
     memory: 512m

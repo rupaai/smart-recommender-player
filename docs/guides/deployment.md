@@ -54,6 +54,11 @@ memory cap; only prod downloads the model). Dev gets its own empty copies.
 The container name is `homelab-<app>-<env>-<service>-1`, so for dev use `dev` in place of
 `prod`. The container IP can change after a restart. Find the address again if the tunnel fails.
 
+If every download search comes back empty and the app's log says `Prowlarr HTTP 400`, Prowlarr is refusing the
+name the app calls it by. Its **Allowed Hosts** setting (Settings > General) only lets in the names listed
+there, plus localhost. `homelab.yaml` sets `PROWLARR__SERVER__ALLOWEDHOSTS: "prowlarr"` so the app's name
+always counts, whatever that page says.
+
 Home Assistant and Matter also run on mars. Nothing here may touch them.
 
 ## Secrets
