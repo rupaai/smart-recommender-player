@@ -38,7 +38,8 @@
   // copy may be slow or never finish (the server's seeds_ok, torrent_ranking.best_pick in the config).
   function copyLine(c) {
     return [c.best_pick ? "Best pick" : "", c.quality, c.is_pack ? "season pack" : "", c.size,
-      c.seeds + (c.seeds_ok === false ? " sharing, few for this size" : " sharing")].filter(Boolean).join(" · ");
+      c.seeds + (c.seeds_ok === false ? " sharing, few for this size" : " sharing"),
+      c.hard_to_play ? "may stutter on the TV" : ""].filter(Boolean).join(" · ");
   }
 
   function mount(host, opts) {

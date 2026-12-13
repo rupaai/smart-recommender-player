@@ -110,6 +110,28 @@ packs = best_pick_order([dict(r("Show S03 2160p", "2160p", 41, 64)), dict(r("Sho
 check("season packs: 4K pack with 64 seeders wins", packs[0]["name"] == "Show S03 2160p" and packs[0]["is_pack"])
 check("empty list is fine", best_pick_order([], "movie", cfg) == [])
 
+print("Copies the TV can't play smoothly (hard_to_play)")
+lotr = [
+    r("The.Lord.of.the.Rings.2001.2160p.UHD.BluRay.REMUX.AVC.60fps.TrueHD.7.1", "2160p", 52, 200),
+    r("The.Lord.of.the.Rings.2001.2160p.BluRay.x264", "2160p", 30, 200),
+    r("The.Lord.of.the.Rings.2001.2160p.UHD.BluRay.REMUX.HEVC.DV.TrueHD", "2160p", 70, 40),
+    r("The.Lord.of.the.Rings.2001.1080p.BluRay.H.264.DTS", "1080p", 14, 300),
+    r("The.Lord.of.the.Rings.2001.1080p.BluRay.60.FPS", "1080p", 12, 300),
+]
+picked = best_pick_order([dict(x) for x in lotr], "movie", cfg)
+names = [x["name"] for x in picked]
+check("the 4K HEVC remux is the best pick, not the bigger 4K H.264 copy", "HEVC" in names[0] and picked[0]["best_pick"], names)
+check("1080p H.264 is fine (only 4K H.264 is hard)", not picked[1]["hard_to_play"] and "1080p.BluRay.H.264" in names[1], names)
+check("4K AVC, 4K x264 and 60 fps copies all come last", all(x["hard_to_play"] for x in picked[2:]), names)
+check("the word that made it hard is kept", {x["hard_to_play"] for x in picked[2:]} <= {"60fps", "60 fps", "x264", "avc"}, picked[2:])
+check("hard copies score far lower in Best match", rank_results([dict(x) for x in lotr], "", "movie", cfg)[-1]["hard_to_play"])
+only_hard = best_pick_order([dict(lotr[0]), dict(lotr[1])], "movie", cfg)
+check("only hard copies: none is marked best pick", not any(x["best_pick"] for x in only_hard), only_hard)
+check("words match whole words only (x2640 isn't x264, 'havc' isn't avc)",
+      not best_pick_order([dict(r("Film.2160p.havc.x2640", "2160p", 20, 100))], "movie", cfg)[0]["hard_to_play"])
+off = load_ranking_config({"torrent_ranking": {"hard_to_play": {"words": [], "words_4k": []}}})
+check("the word lists come from the config", not best_pick_order([dict(lotr[0])], "movie", off)[0]["hard_to_play"])
+
 print("Config overrides")
 cfg2 = load_ranking_config({"torrent_ranking": {"quality_points": {"720p": 99}, "seeders": {"per_gb": 0}}})
 check("override applies", cfg2["quality_points"]["720p"] == 99 and cfg2["quality_points"]["1080p"] == 80)

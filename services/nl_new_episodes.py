@@ -795,7 +795,7 @@ class NewEpisodes:
                             "size": r.get("size_display") or "", "size_bytes": int(r.get("size_bytes") or 0),
                             "seeds": int(r.get("seeds") or 0), "score": r.get("score"),
                             "seeds_ok": bool(r.get("seeds_ok")), "best_pick": bool(r.get("best_pick")),
-                            "is_pack": bool(r.get("is_pack"))})
+                            "is_pack": bool(r.get("is_pack")), "hard_to_play": r.get("hard_to_play") or ""})
         return out
 
     def show_for_year(self, title: str, year: int) -> Optional[int]:
@@ -840,6 +840,9 @@ class NewEpisodes:
                     raise LookupError("No copy of this film found yet. Films often show up once they're out to stream or buy.")
                 what = f"episode {episode_code(season, episode)}" if episode else f"season {season}"
                 raise LookupError(f"No copy of {what} found yet. New episodes often show up a few hours after they air.")
+            if found[0].get("hard_to_play"):
+                raise LookupError("Every copy found would stutter on the TV (4K in H.264, or 60 frames a second). "
+                                  "Open the copies to choose one anyway.")
             with self._lock:
                 chosen = self._copies[found[0]["copy_id"]]
         title = self._title(tmdb_id, kind)

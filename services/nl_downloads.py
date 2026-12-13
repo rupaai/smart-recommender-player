@@ -175,7 +175,7 @@ def describe(
     media_type = (request or {}).get("media_type") or (brief or {}).get("media_type") or entry.get("media_type") or "movie"
     media_type = "tv" if media_type == "tv" else "movie"
     title = (request or {}).get("title") or (brief or {}).get("title") or entry.get("name") or "Download"
-    note = ""
+    note = (entry.get("playback_warning") or "") if state == "ready" else ""
     if state == "ready" and not in_library:
         state = "importing"
         note = "Waiting for the library to pick it up."

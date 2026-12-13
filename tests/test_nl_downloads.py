@@ -88,6 +88,9 @@ def test_pure():
     check("ready movie: Play and details links", r["state"] == "ready" and r["play_href"] == "/nl/play/7" and r["href"] == "/nl/title/7" and r["percent"] == 100.0, r)
     r = nd.describe(8, {"status": "completed"}, {**req, "media_type": "tv"}, in_library=True)
     check("ready show: the show page, no single Play", r["href"] == "/nl/show/8" and r["play_href"] is None)
+    r = nd.describe(7, {"status": "completed", "playback_warning": "This copy is 4K in H.264, so it may stutter on the TV."},
+                    req, in_library=True)
+    check("a ready copy the TV can't play smoothly says so", r["state"] == "ready" and "stutter" in (r["note"] or ""), r)
     per_copy = nd.describe("copy-a", {"status": "completed", "movie_id": 7}, {**req, "movie_id": 7}, in_library=True)
     check("download row has a per-copy id but plays its catalogue title", per_copy["id"] == "copy-a" and per_copy["play_href"] == "/nl/play/7")
     r = nd.describe(9, {"status": "completed"}, req, in_library=False)

@@ -141,7 +141,7 @@ flowchart LR
 - **Best pick** (the copy one-tap Download takes on New & popular, Today's picks and new episodes by themselves): `best_pick_order()` in `services/torrent_ranking.py`, used by `NewEpisodes.copies()` in `services/nl_new_episodes.py`. Best quality with decent seeders, bigger file first within a quality.
 - **Pages:** Get it (below) in the player app; the old Download tab in `static/app.js`; `static/nl/downloads.js` (phone and TV).
 - **Shows with the same name** (Scrubs 2001 and the 2026 revival) **and episodes got one by one:** a download is filed on the show it was started for (`media_item_id` passed to `organize_media_files` and `register_source_file`), so every episode lands in one season of one show. Show folders are `Show (Year) [tmdbid-N]` (`_show_folder_name`), so Jellyfin picks the exact TMDB show; a show that already has a folder keeps it. A download from the old Download tab finds its show by name and the year in the release name (`_release_year`, `_find_title_item` in `database.py`). Copies naming another year are dropped, and when an older show has the same name a copy must name the year (`copy_matches`, `NewEpisodes.older_namesake` in `services/nl_new_episodes.py`). At start-up `services/show_year_repair.py` (`ShowYearRepair`, started from `server.py`) fixes files already filed wrong: by folder (`relink_show_files_by_folder` in `database.py`), and by the release name the download remembers (`download_requests`): episodes of a 2026 download filed under the 2001 show are moved on disk to the 2026 show's folder with their subtitles (the show is added from TMDB if missing, `NewEpisodes.show_for_year`), then Jellyfin rescans. Library cards and search say the year after the name when two titles share it (`shared_names`, `with_year` in `services/nl_browse.py`).
-- **Tests:** `tests/test_ranking.py`, `tests/test_disk_guard.py`, `tests/test_download_resume.py`, `tests/test_nl_downloads.py`, `tests/test_show_year_match.py`, `tests/test_organizer.py`.
+- **Tests:** `tests/test_ranking.py`, `tests/test_video_check.py`, `tests/test_disk_guard.py`, `tests/test_download_resume.py`, `tests/test_nl_downloads.py`, `tests/test_show_year_match.py`, `tests/test_organizer.py`.
 
 ## Get it (search a title, all seasons on one page, choose a copy)
 
@@ -301,6 +301,7 @@ Guide: [guides/training.md](guides/training.md).
 | delete a show's episodes one by one instead of once the whole show is watched | `media_cleanup.shows: each_episode` (`whole_show` = default) |
 | change "Best match" download ranking | `torrent_ranking:` in the config |
 | change how many seeders the one-tap "best pick" copy needs | `torrent_ranking.best_pick` (`min_seeders`, `per_gb`) in the config |
+| change which copies count as "may stutter on the TV" | `torrent_ranking.hard_to_play` (`words`, `words_4k`, `multiplier`) in the config |
 | change which new episodes and popular shows are listed | `new_episodes:` in `config.yaml` |
 | keep more or fewer episodes ready, or stop auto-downloading episodes | `auto_episodes.episodes_ahead` / `enabled` in `homelab/config.yaml` |
 | change the streaming-service tabs or their country | `new_episodes.providers` and `watch_region` (country in `config.local.yaml`) |

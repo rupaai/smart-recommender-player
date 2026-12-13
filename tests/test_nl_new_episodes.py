@@ -363,6 +363,17 @@ def run(tmp):
           ["Sigma.S02E02.2160p.WEB-DL", "Sigma.S02E02.1080p.WEB-DL", "Sigma.S02E02.2160p.REMUX"], copies)
     check("best pick is flagged, few sharing is flagged", copies[0]["best_pick"] and copies[0]["seeds_ok"]
           and not copies[2]["seeds_ok"] and not copies[1]["best_pick"], copies)
+
+    def stutter_search(query, media_type="movie", sort=None, sort_by_size=True):
+        return [{"name": "Sigma.S02E02.2160p.WEB-DL.x264", "quality": "2160p", "size_bytes": 6 * gb, "size_display": "6 GB",
+                 "seeds": 90, "score": 80, "magnet": "magnet:?xt=urn:btih:" + "8" * 40}]
+
+    searcher.search = stutter_search
+    copies = client.get("/api/nl/new-episodes/copies", params={"tmdb_id": 500, "season": 2, "episode": 2}).json()["copies"]
+    check("a 4K H.264 copy says it may stutter and is not the best pick",
+          copies and copies[0]["hard_to_play"] == "x264" and not copies[0]["best_pick"], copies)
+    r = client.post("/api/nl/new-episodes/download", json={"tmdb_id": 500, "season": 2, "episode": 2})
+    check("one tap refuses when every copy would stutter on the TV", r.status_code >= 400 and "stutter" in r.text, r.text)
     searcher.search = real_search
 
     started = []

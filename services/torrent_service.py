@@ -20,6 +20,7 @@ import yaml
 from services.disk_guard import check_download
 from services.jellyfin_service import JellyfinService
 from services.torrent_ranking import load_ranking_config, rank_results
+from services.video_check import playback_warning
 
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm"}
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".sub", ".vtt"}
@@ -1411,6 +1412,15 @@ class TorrentDownloader:
         if not organized:
             print(f"[Downloader] No video file found to organize for '{title}'.", flush=True)
             return organized
+
+        # Release names can lie (a "x265" copy that is really 4K H.264): read the real format and say so on the
+        # Downloads row when the TV will struggle (services/video_check.py).
+        videos = [p for p in organized if os.path.splitext(p)[1].lower() in VIDEO_EXTENSIONS]
+        if videos and download_id in downloads_store:
+            warning = playback_warning(videos[0], (self.config or {}).get("torrent_ranking"))
+            if warning:
+                downloads_store[download_id]["playback_warning"] = warning
+                print(f"[Downloader] '{clean_title}': {warning}", flush=True)
 
         # Kick off the async Jellyfin refresh + visibility verification poller
         try:
