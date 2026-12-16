@@ -53,6 +53,8 @@ class FakeTMDB:
         if self.down:
             return None
         if path == "/search/multi":
+            if "sigma" not in (params or {}).get("query", "").lower():
+                return {"results": []}
             return {"results": [
                 {"media_type": "tv", "id": 500, "name": "Sigma", "first_air_date": "2019-01-10", "poster_path": "/s.jpg", "vote_average": 8.1},
                 {"media_type": "tv", "id": 900, "name": "Sigma", "first_air_date": "2026-02-01"},
@@ -107,6 +109,15 @@ def run(tmp):
     r = client.get("/api/nl/get/search", params={"q": "sigma", "kind": "movie"})
     check("kind=movie keeps only films", [x["kind"] for x in r.json()["results"]] == ["movie"])
     check("one letter searches nothing", client.get("/api/nl/get/search", params={"q": "s"}).json()["results"] == [])
+    r = client.get("/api/nl/get/search", params={"q": "Sigma season 2"})
+    check("season words are left out of the TMDB search and given back", tmdb.calls[-1][1]["query"] == "sigma"
+          and r.json()["season"] == 2 and r.json()["results"][0]["tmdb_id"] == 500 and not r.json()["close_match"], r.text[:300])
+    from services.catalogue_search import CatalogueSearch
+    state.nl_get_it.catalogue = CatalogueSearch(db)
+    r = client.get("/api/nl/get/search", params={"q": "sigam"})
+    check("TMDB finds nothing for a typo: the nearest catalogue title is searched instead",
+          [c[1].get("query") for c in tmdb.calls[-2:]] == ["sigam", "Sigma"] and r.json()["close_match"]
+          and r.json()["results"][0]["tmdb_id"] == 500, (tmdb.calls[-2:], r.text[:200]))
     tmdb.down = True
     r = client.get("/api/nl/get/search", params={"q": "sigma"})
     check("TMDB down: a plain 503", r.status_code == 503 and "TMDB" in r.json()["detail"], r.text)

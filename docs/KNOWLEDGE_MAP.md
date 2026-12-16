@@ -165,6 +165,7 @@ Guide: [guides/new-episodes.md](guides/new-episodes.md).
 
 - **What:** home rows, Movies and Shows, title and show pages, search, next episode, recently added, hide from home, cast and trailer.
 - **Files:** `services/nl_browse.py`, `services/nl_polish_b.py`; routes `web/routes/nl_library.py`, pages `web/routes/nl_pages.py`; front end `static/nl/home.js`, `browse.js`, `title.js`, `show.js`, `polish.js`, `nl.js`; templates `templates/nl/`.
+- **Search** (web top bar, TV Search page): `NLBrowse.search` in `services/nl_browse.py` over `services/catalogue_search.py`. Season words ("scrubs season 2", "s2", "2x05") are split off by `split_season` and the show opens on that season (`?season=N`, read by `static/nl/show.js` and the TV show page in `static/nl/tv/tv.js`). No exact match: the nearest spellings from `CatalogueSearch.close_ids` (RapidFuzz; `CLOSE_MIN` is how close is close enough), shown under "No exact match. Closest titles:". Get it uses the same two (`GetIt.search`). Tests `tests/test_catalogue_search.py`, `tests/test_nl_browse.py`, `tests/test_nl_get_it.py`.
 - **Tests:** `tests/test_nl_browse.py`, `tests/test_nl_polish_b.py`, `tests/test_nl_next.py`.
 
 ## Playback

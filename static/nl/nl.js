@@ -165,7 +165,8 @@
     row.appendChild(thumb);
     var text = el("div", "nl-result-text");
     text.appendChild(el("div", "nl-result-title", r.title));
-    var sub = r.kind === "episode" ? r.subtitle : [r.kind === "show" ? "Show" : "Movie", r.year].filter(Boolean).join(" · ");
+    var sub = r.kind === "episode" ? r.subtitle
+      : [r.kind === "show" ? "Show" : "Movie", r.year, r.season ? "Season " + r.season : ""].filter(Boolean).join(" · ");
     text.appendChild(el("div", "nl-meta", sub));
     row.appendChild(text);
     var tag = el("span", "nl-tag " + (r.ready ? "is-ready" : "is-away"), r.label);
@@ -190,6 +191,10 @@
     if (!results.length) {
       panel.appendChild(el("p", "nl-result-empty", "Nothing matches that."));
     } else {
+      // Nothing matched the spelling exactly: say these are the closest titles.
+      if (results.every(function (r) { return r.close_match; })) {
+        panel.appendChild(el("p", "nl-result-empty", "No exact match. Closest titles:"));
+      }
       results.forEach(function (r) { panel.appendChild(resultRow(r)); });
     }
     panel.hidden = false;

@@ -231,6 +231,10 @@
     var saved = Number(lsGet("nl.season." + id));
     if (s.seasons.some(function (x) { return x.number === saved; }) && !s.next_up) { start = saved; }
     if (s.next_up) { start = s.next_up.season; }
+    // A search for "scrubs season 2" opens on that season (?season=2).
+    var askedMatch = /[?&]season=(\d+)/.exec(window.location.search);
+    var asked = askedMatch ? Number(askedMatch[1]) : -1;
+    if (s.seasons.some(function (x) { return x.number === asked; })) { start = asked; }
     showSeason(start);
     root.hidden = false;
     NL.setStatus("");

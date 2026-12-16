@@ -189,6 +189,7 @@
           list.textContent = "";
           var rows = data.results || [];
           if (!rows.length) { list.appendChild(el("li", p + "-get-empty", "Nothing found for “" + q + "”. Try a shorter title.")); }
+          if (rows.length && data.close_match) { list.appendChild(el("li", p + "-get-empty", "No exact match for “" + q + "”. Closest titles:")); }
           rows.forEach(function (t) {
             var li = row(el("li", p + "-get-result"), "res-" + t.kind + "-" + t.tmdb_id);
             var a = link("", "Open " + t.title + (t.year ? " (" + t.year + ")" : "") + ", " + t.have_label,
