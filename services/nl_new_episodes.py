@@ -70,6 +70,11 @@ _RANGE_RE = re.compile(r"(?i)\bs\d{1,2}\s*-\s*s?\d{1,2}\b|\bseasons?[\s._-]*\d{1
 _EPISODE_RE = re.compile(r"(?i)(?<!\d)s(\d{1,2})e(\d{1,3})(?:\s*[-_. ]\s*(?:e|ep)?(\d{1,3}))?(?!\d)|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)")
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _NOISE = {"the", "a", "an", "and", "of"}
+_APOSTROPHE_RE = re.compile(r"['\u2019\u2018`]")
+# A film's other English names to try when its main one finds no copy ("Harry Potter and the Sorcerer's Stone",
+# the US name most copies of the first film use, when TMDB's main title is the UK "Philosopher's Stone").
+_ALT_TITLE_COUNTRIES = ("US", "GB")
+_ALT_TITLES_MAX = 2
 _YEAR_RE = re.compile(r"(?<!\d)(19\d\d|20\d\d)(?!\d)")
 
 
@@ -232,7 +237,16 @@ def episode_list(season_data: Dict[str, Any], season: int, have: Set[Tuple[int, 
 
 
 def name_words(text: str) -> Set[str]:
-    return {w for w in _WORD_RE.findall((text or "").lower()) if w not in _NOISE}
+    """Title words, with apostrophes dropped first: "Philosopher's" is "philosophers", as release names write it."""
+    text = _APOSTROPHE_RE.sub("", (text or "").lower())
+    return {w for w in _WORD_RE.findall(text) if w not in _NOISE}
+
+
+def search_words(title: str) -> str:
+    """A title as release names write it, for the copy search: "Harry Potter and the Philosopher's Stone" ->
+    "Harry Potter and the Philosophers Stone" (no apostrophes, colons or other marks)."""
+    text = _APOSTROPHE_RE.sub("", title or "")
+    return " ".join(re.sub(r"[^\w&]+", " ", text).split())
 
 
 def name_years(text: str, title: str) -> List[int]:
@@ -725,6 +739,27 @@ class NewEpisodes:
             raise LookupError(f"TMDB doesn't know that {what} (or TMDB can't be reached right now).")
         return (d.get("name") or d.get("original_name") or "") if kind == "tv" else (d.get("title") or d.get("original_title") or "")
 
+    def _movie_copies(self, title: str, year: Optional[int]) -> List[Dict[str, Any]]:
+        query = f"{search_words(title)} {year or ''}".strip()
+        results = self.searcher.search(query, media_type="movie", sort="best") or []
+        return [r for r in results if r.get("magnet") and movie_copy_matches(r.get("name") or "", title, year)]
+
+    def movie_alt_titles(self, tmdb_id: int, title: str) -> List[str]:
+        """The film's other US/UK names on TMDB (not the same words as `title`), at most _ALT_TITLES_MAX."""
+        data = self.tmdb_get(f"/movie/{int(tmdb_id)}/alternative_titles", {}) or {}
+        seen = [name_words(title)]
+        out: List[str] = []
+        for t in data.get("titles") or []:
+            alt = (t.get("title") or "").strip()
+            words = name_words(alt)
+            if t.get("iso_3166_1") not in _ALT_TITLE_COUNTRIES or not words or words in seen:
+                continue
+            seen.append(words)
+            out.append(alt)
+            if len(out) >= _ALT_TITLES_MAX:
+                break
+        return out
+
     def first_year(self, tmdb_id: int) -> Optional[int]:
         day = parse_day((self.details(tmdb_id) or {}).get("first_air_date"))
         return day.year if day else None
@@ -767,8 +802,13 @@ class NewEpisodes:
             d = self.details(tmdb_id, "movie") or {}
             day = parse_day(d.get("release_date"))
             year = day.year if day else None
-            results = self.searcher.search(f"{title} {year or ''}".strip(), media_type="movie", sort="best") or []
-            matched = [r for r in results if r.get("magnet") and movie_copy_matches(r.get("name") or "", title, year)]
+            matched = self._movie_copies(title, year)
+            if not matched:
+                # Copies often carry the film's other name (US vs UK): try those before saying there are none.
+                for alt in self.movie_alt_titles(tmdb_id, title):
+                    matched = self._movie_copies(alt, year)
+                    if matched:
+                        break
         else:
             if not season:
                 raise LookupError("Which season?")
@@ -776,7 +816,8 @@ class NewEpisodes:
             # year and keep only copies that say it, so the old show's episodes are never offered.
             year = self.first_year(tmdb_id)
             twin = self.older_namesake(tmdb_id, title, year)
-            query = f"{title} {year} {episode_code(season, episode)}" if twin else f"{title} {episode_code(season, episode)}"
+            words = search_words(title)
+            query = f"{words} {year} {episode_code(season, episode)}" if twin else f"{words} {episode_code(season, episode)}"
             results = self.searcher.search(query, media_type="tv", sort="best") or []
             matched = [r for r in results if r.get("magnet")
                        and copy_matches(r.get("name") or "", title, season, episode, year, needs_year=twin)]

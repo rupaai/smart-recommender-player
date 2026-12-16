@@ -424,6 +424,52 @@ def run(tmp):
           [c["name"] for c in r.json().get("copies") or []] == ["Bright.Film.2026.1080p.WEB-DL", "Bright Film 2026 720p"]
           and "magnet" not in r.text, r.text)
     check("the film search asked for title and year as a movie", searcher.queries[-1] == ("Bright Film 2026", "movie", "best"))
+
+    # 2026-12-16: "harry potter" found nothing. TMDB's name has an apostrophe ("Philosopher's") that copies leave
+    # out, and most copies of the first film use its US name ("Sorcerer's Stone").
+    real_search, real_tmdb = searcher.search, svc.tmdb_get
+    hp_queries = []
+
+    def hp_tmdb(path, params=None):
+        if path == "/movie/671":
+            return {"id": 671, "title": "Harry Potter and the Philosopher's Stone", "release_date": "2001-11-16"}
+        if path == "/movie/671/alternative_titles":
+            return {"titles": [{"iso_3166_1": "FR", "title": "Harry Potter à l'école des sorciers"},
+                               {"iso_3166_1": "US", "title": "Harry Potter and the Sorcerer's Stone"}]}
+        return real_tmdb(path, params)
+
+    def hp_search(query, media_type="movie", sort=None, sort_by_size=True):
+        hp_queries.append(query)
+        names = {"Harry Potter and the Philosophers Stone 2001": ["Harry.Potter.and.the.Philosophers.Stone.2001.1080p.BluRay.x265"],
+                 "Harry Potter and the Sorcerers Stone 2001": ["Harry.Potter.and.the.Sorcerers.Stone.2001.2160p.UHD.BluRay.x265",
+                                                              "Harry.Potter.and.the.Chamber.of.Secrets.2002.1080p"]}
+        return [{"name": n, "quality": "1080p", "size_display": "9 GB", "size_bytes": 9 * gb, "seeds": 50, "score": 80,
+                 "magnet": f"magnet:?xt=urn:btih:{600 + i:040d}&dn={n}"} for i, n in enumerate(names.get(query, []))]
+
+    svc.tmdb_get, searcher.search = hp_tmdb, hp_search
+    copies = svc.copies(671, kind="movie")
+    check("a title with an apostrophe: searched without it and its copies match",
+          hp_queries == ["Harry Potter and the Philosophers Stone 2001"]
+          and [c["name"] for c in copies] == ["Harry.Potter.and.the.Philosophers.Stone.2001.1080p.BluRay.x265"], (hp_queries, copies))
+    hp_queries.clear()
+    svc.tmdb_get = lambda path, params=None: (
+        {"titles": [{"iso_3166_1": "US", "title": "Harry Potter and the Sorcerer's Stone"}]}
+        if path == "/movie/671/alternative_titles"
+        else {"id": 671, "title": "Harry Potter and the Philosopher's Stone (UK cut)", "release_date": "2001-11-16"}
+        if path == "/movie/671" else real_tmdb(path, params))
+    svc._details.pop(("movie", 671), None)
+    copies = svc.copies(671, kind="movie")
+    check("no copy under the main name: the US name is tried, other films still dropped",
+          hp_queries == ["Harry Potter and the Philosophers Stone UK cut 2001", "Harry Potter and the Sorcerers Stone 2001"]
+          and [c["name"] for c in copies] == ["Harry.Potter.and.the.Sorcerers.Stone.2001.2160p.UHD.BluRay.x265"], (hp_queries, copies))
+    svc.tmdb_get, searcher.search = real_tmdb, real_search
+    check("other names: only US/UK ones with different words",
+          ne.NewEpisodes.movie_alt_titles(type("T", (), {"tmdb_get": staticmethod(hp_tmdb)})(), 671,
+                                          "Harry Potter and the Philosopher's Stone") == ["Harry Potter and the Sorcerer's Stone"])
+    check("TV copies match a show name with an apostrophe",
+          ne.copy_matches("Greys.Anatomy.S21E03.1080p.WEB", "Grey's Anatomy", 21, 3)
+          and ne.search_words("Grey's Anatomy: Part 1") == "Greys Anatomy Part 1")
+
     r = client.post("/api/nl/new-episodes/download", json={"tmdb_id": 700, "kind": "movie"})
     with db.get_connection() as conn:
         row = conn.execute("SELECT id, title FROM media_items WHERE media_type = 'movie' AND tmdb_id = 700").fetchone()
