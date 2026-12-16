@@ -14,6 +14,10 @@ built on first use and rebuilt whenever the catalogue's row count or
 highest id changes. Scanning it is a few
 milliseconds even on a Pi, and SQLite can't do accent-insensitive LIKE.
 
+Season words ("scrubs season 2", "scrubs s2", "scrubs 2x05") are split off by `split_season`, so the
+title is searched alone. When nothing matches, `close_ids` finds the nearest spellings ("scurbs" ->
+Scrubs) with RapidFuzz (plain string distance, no model, free), popular titles first among near ties.
+
 Titles that aren't in the catalogue can be found on TMDB and imported
 (`tmdb_search`, `tmdb_import`). Those need TMDB_API_KEY and internet.
 """
@@ -26,11 +30,24 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+from rapidfuzz import fuzz, process
 
 TMDB_BASE = "https://api.themoviedb.org/3"
 IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500"
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+# Season and episode words after a title, on normalised text. Order matters: the longer forms first.
+_SEASON_PATTERNS = [
+    re.compile(r"\bs(\d{1,2}) ?e(\d{1,3})$"),                                        # s02e05, s2 e5
+    re.compile(r"\b(\d{1,2})x(\d{1,3})$"),                                            # 2x05
+    re.compile(r"\b(?:season|series) (\d{1,2})(?: (?:episode|ep|e) (\d{1,3}))?$"),   # season 2 (episode 5)
+    re.compile(r"\bs(\d{1,2})$"),                                                     # s2
+]
+# Close matches: candidates from a fast first pass, then a fuller score; below CLOSE_MIN is not offered.
+CLOSE_POOL = 300
+CLOSE_MIN = 80.0
+_CLOSE_NOISE = {"the", "a", "an", "and", "of"}
 
 
 def normalise(text: Optional[str]) -> str:
@@ -41,6 +58,32 @@ def normalise(text: Optional[str]) -> str:
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     text = text.lower().replace("&", " and ").replace("'", "").replace("’", "")
     return " ".join(_NON_ALNUM.split(text)).strip()
+
+
+def split_season(query: Optional[str]) -> Tuple[str, Optional[int], Optional[int]]:
+    """'Scrubs Season 2' -> ('scrubs', 2, None); 'scrubs s02e05' -> ('scrubs', 2, 5); 'Scrubs' -> ('scrubs', None, None).
+    Returns the normalised title part. Season words alone (nothing before them) are left as they are."""
+    q = normalise(query)
+    for pattern in _SEASON_PATTERNS:
+        m = pattern.search(q)
+        if m and len(q[: m.start()].strip()) >= 2:
+            episode = m.group(2) if m.lastindex and m.lastindex >= 2 else None
+            return q[: m.start()].strip(), int(m.group(1)), int(episode) if episode else None
+    return q, None, None
+
+
+def close_score(query: str, title: str) -> float:
+    """How close a typed (normalised) text is to a title, 0-100: the whole title, its start ("hary poter" for
+    "Harry Potter and the..."), or word by word ("harry poter chamber"). Short noise words don't count."""
+    if not query or not title:
+        return 0.0
+    best = max(fuzz.ratio(query, title), fuzz.ratio(query, title[: len(query) + 1]) - 2)
+    qwords = [w for w in query.split() if w not in _CLOSE_NOISE] or query.split()
+    twords = title.split()
+    if qwords and twords:
+        per_word = [max(fuzz.ratio(w, t) for t in twords) for w in qwords]
+        best = max(best, sum(per_word) / len(per_word) - 1)
+    return best
 
 
 def _squash(text: str) -> str:
@@ -109,11 +152,39 @@ class CatalogueSearch:
         hits.sort()
         return [item_id for _, _, item_id in hits[:limit]]
 
+    def close_ids(self, query: str, media_type: str = "all", limit: int = 10) -> List[int]:
+        """Nearest spellings when nothing matches ("scurbs" -> Scrubs), best first, popular first on near ties."""
+        q = normalise(query)
+        if len(q) < 3:
+            return []
+        index = [row for row in self._load() if media_type not in ("movie", "tv") or row[1] == media_type]
+        if not index:
+            return []
+        choices = {i: (row[2], row[3]) for i, row in enumerate(index)}
+        pool = set()
+        for field in (0, 1):
+            names = {i: names[field] for i, names in choices.items() if names[field]}
+            for _, _, i in process.extract(q, names, scorer=fuzz.WRatio, limit=CLOSE_POOL, score_cutoff=60):
+                pool.add(i)
+        scored = []
+        for i in pool:
+            item_id, _, title, original, votes = index[i]
+            score = max(close_score(q, title), close_score(q, original))
+            if score >= CLOSE_MIN:
+                # Near ties go to the better known title: up to 4 points for 10k+ votes.
+                scored.append((score + min(4.0, len(str(votes)) - 1 if votes else 0.0), votes, item_id))
+        scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        return [item_id for _, _, item_id in scored[:limit]]
+
     def search(self, query: str, media_type: str = "all", limit: int = 10,
-               profile_id: Optional[int] = None) -> List[Dict[str, Any]]:
+               profile_id: Optional[int] = None, close_ok: bool = False) -> List[Dict[str, Any]]:
         """Results with what the card needs: poster, meta, in-library flag and
-        this profile's existing verdict (so the dropdown can say "you: 8/10")."""
+        this profile's existing verdict (so the dropdown can say "you: 8/10").
+        `close_ok`: when nothing matches, return the nearest spellings, each marked `close_match`."""
         ids = self.search_ids(query, media_type, limit)
+        close = False
+        if not ids and close_ok:
+            ids, close = self.close_ids(query, media_type, limit), True
         if not ids:
             return []
         marks = ",".join("?" * len(ids))
@@ -142,6 +213,7 @@ class CatalogueSearch:
             item = by_id.get(item_id)
             if item:
                 item["my_verdict"] = mine.get(item_id)
+                item["close_match"] = close
                 out.append(item)
         return out
 

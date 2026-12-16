@@ -301,3 +301,4 @@ popup_sessions = SessionStore()
 
 catalogue_search = CatalogueSearch(db)
 nl_browse.catalogue = catalogue_search
+nl_get_it.catalogue = catalogue_search   # Get it: nearest spelling when TMDB finds nothing

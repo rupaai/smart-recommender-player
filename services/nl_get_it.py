@@ -45,19 +45,36 @@ def season_line(s: Dict[str, Any]) -> str:
 class GetIt:
     """`ne` is the NewEpisodes service (TMDB cache, catalogue lookups, copies and the download pick)."""
 
-    def __init__(self, ne: Any):
+    def __init__(self, ne: Any, catalogue: Any = None):
         self.ne = ne
+        self.catalogue = catalogue   # CatalogueSearch: nearest spellings when TMDB finds nothing
+
+    def _tmdb_results(self, text: str) -> List[Dict[str, Any]]:
+        data = self.ne.tmdb_get("/search/multi", {"query": text, "include_adult": "false"})
+        if data is None:
+            raise RuntimeError("TMDB can't be reached right now, so titles can't be looked up.")
+        return data.get("results") or []
 
     def search(self, query: str, kind: str = "all") -> Dict[str, Any]:
-        """Films and shows on TMDB that match the text, with what's already on the server."""
+        """Films and shows on TMDB that match the text, with what's already on the server.
+        Season words ("scrubs season 2") are left out of the TMDB search and given back as `season`. When TMDB
+        finds nothing, the catalogue's nearest spelling is searched instead ("scurbs" -> Scrubs): `close_match`."""
         query = (query or "").strip()
         if len(query) < 2:
             return {"query": query, "results": []}
-        data = self.ne.tmdb_get("/search/multi", {"query": query, "include_adult": "false"})
-        if data is None:
-            raise RuntimeError("TMDB can't be reached right now, so titles can't be looked up.")
+        from services.catalogue_search import split_season
+        title_part, season, _ = split_season(query)
+        found = self._tmdb_results(title_part if season else query)
+        close = False
+        if not any(r.get("media_type") in ("movie", "tv") for r in found) and self.catalogue is not None:
+            near = self.catalogue.close_ids(title_part if season else query, kind if kind in ("movie", "tv") else "all", 1)
+            if near:
+                with self.ne.db.get_connection() as conn:
+                    row = conn.execute("SELECT title FROM media_items WHERE id = ?", (near[0],)).fetchone()
+                if row and row[0]:
+                    found, close = self._tmdb_results(row[0]), True
         rows: List[Dict[str, Any]] = []
-        for r in data.get("results") or []:
+        for r in found:
             mtype = r.get("media_type")
             if mtype not in ("movie", "tv") or (kind in ("movie", "tv") and mtype != kind):
                 continue
@@ -85,7 +102,7 @@ class GetIt:
             names[x["title"].lower()] = names.get(x["title"].lower(), 0) + 1
         for x in rows:
             x["same_name"] = names[x["title"].lower()] > 1
-        return {"query": query, "results": rows}
+        return {"query": query, "results": rows, "close_match": close and bool(rows), "season": season}
 
     def _have_label(self, x: Dict[str, Any]) -> str:
         if not x.get("in_library"):

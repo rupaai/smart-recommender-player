@@ -314,6 +314,16 @@ def run(tmp):
     check("episodes are found through Jellyfin and play directly", len(ep) == 1 and ep[0]["title"] == "Premiere" and ep[0]["label"] == "Ready"
           and ep[0]["subtitle"] == "Sigma · S2 · E1"
           and ep[0]["href"] == f"/nl/play/{ids['Sigma']}?source={src[EPS[(2, 1)]]}", r.text[:300])
+    r = client.get("/api/nl/search", params={"q": "Sigma season 2"})
+    first = r.json()["results"][0]
+    check("'Sigma season 2' opens the show on season 2", first["kind"] == "show" and first["season"] == 2
+          and first["href"] == f"/nl/show/{ids['Sigma']}?season=2" and not first["close_match"], r.text[:300])
+    check("'sigma s2' does too", client.get("/api/nl/search", params={"q": "sigma s2"}).json()["results"][0]["href"]
+          == f"/nl/show/{ids['Sigma']}?season=2")
+    r = client.get("/api/nl/search", params={"q": "sigam"})
+    res = r.json()["results"]
+    check("a typo finds the nearest title, marked as a close match", res and res[0]["title"] == "Sigma" and res[0]["close_match"]
+          and res[0]["href"] == f"/nl/show/{ids['Sigma']}", r.text[:300])
     mixed = client.get("/api/nl/search", params={"q": "a"}).json()["results"]
     check("one letter gives no results", mixed == [])
     fake_title = db.upsert_catalogue_items([{"media_type": "movie", "tmdb_id": 1000, "title": "Alpha Centauri", "release_year": 2001}])

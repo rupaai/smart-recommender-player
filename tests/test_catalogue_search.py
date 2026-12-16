@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database import DatabaseManager  # noqa: E402
 from services.catalogue_search import (  # noqa: E402
-    CatalogueSearch, match_rank, normalise, tmdb_details_to_row,
+    CatalogueSearch, close_score, match_rank, normalise, split_season, tmdb_details_to_row,
 )
 
 failures = []
@@ -97,6 +97,38 @@ def test_search(tmp):
     check("index notices new titles", "Uptown Girls" in [t for t, _ in titles("uptown")])
 
 
+def test_seasons_and_close(tmp):
+    # 2026-12-16, Labiba: "i had a hard time finding scrubs seasons". "scrubs season 2" and "scurbs" found nothing.
+    print("Season words and close matches")
+    check("season 2", split_season("Scrubs Season 2") == ("scrubs", 2, None))
+    check("s2 and s02e05", split_season("scrubs s2") == ("scrubs", 2, None) and split_season("Scrubs S02E05") == ("scrubs", 2, 5))
+    check("2x05 and season 1 episode 3", split_season("scrubs 2x05") == ("scrubs", 2, 5)
+          and split_season("scrubs season 1 episode 3") == ("scrubs", 1, 3))
+    check("series 3 (UK)", split_season("Taskmaster series 3") == ("taskmaster", 3, None))
+    check("season words alone are a title", split_season("Season 2") == ("season 2", None, None))
+    check("titles without season words are kept", split_season("S Darko") == ("s darko", None, None)
+          and split_season("Seven Seconds") == ("seven seconds", None, None))
+    check("a typo is close", close_score("scurbs", "scrubs") >= 80 and close_score("scurbs", "scream") < 80)
+    check("the start of a long title is close", close_score("hary poter", "harry potter and the philosophers stone") >= 80)
+    check("a short shared word is not enough", close_score("the ofice", "harry potter and the chamber of secrets") < 80)
+
+    db = DatabaseManager(os.path.join(tmp, "c.db"))
+    with db.get_connection() as conn:
+        for mt, tid, title, votes in [("tv", 1, "Scrubs", 3000), ("tv", 2, "Scrubs", 40), ("movie", 3, "Scream", 9000),
+                                      ("movie", 4, "Shrubs", 5), ("tv", 5, "The Office", 4000)]:
+            conn.execute("INSERT INTO media_items (media_type, tmdb_id, title, vote_count) VALUES (?, ?, ?, ?)",
+                         (mt, tid, title, votes))
+    cs = CatalogueSearch(db)
+    check("exact search does not guess", cs.search("scurbs") == [])
+    close = cs.search("scurbs", close_ok=True)
+    check("close matches: both Scrubs, better known first, all marked",
+          [(r["title"], r["vote_count"]) for r in close][:2] == [("Scrubs", 3000), ("Scrubs", 40)]
+          and all(r["close_match"] for r in close) and "Scream" not in [r["title"] for r in close], close)
+    check("exact matches are not marked close", cs.search("scrubs", close_ok=True)[0]["close_match"] is False)
+    check("media type filter", [r["title"] for r in cs.search("the ofice", "movie", close_ok=True)] == [])
+    check("nothing near: nothing", cs.close_ids("zzqqxx") == [])
+
+
 def test_tmdb_mapping():
     print("TMDB mapping")
     movie = tmdb_details_to_row({
@@ -118,6 +150,7 @@ if __name__ == "__main__":
     try:
         test_normalise()
         test_search(tmp)
+        test_seasons_and_close(tmp)
         test_tmdb_mapping()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

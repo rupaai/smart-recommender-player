@@ -643,26 +643,39 @@ class NLBrowse:
         query = (query or "").strip()
         if len(query) < 2 or self.catalogue is None:
             return []
-        rows = self.catalogue.search(query, "all", 24)
+        # "scrubs season 2", "scrubs s2", "scrubs 2x05": search the title, then open the show on that season.
+        from services.catalogue_search import split_season
+        title_part, season, episode = split_season(query)
+        rows = self.catalogue.search(title_part, "all", 24, close_ok=True) if season else []
+        if not rows:
+            season = episode = None
+            # Nothing matches the spelling: the nearest titles ("scurbs" -> Scrubs), marked close_match.
+            rows = self.catalogue.search(query, "all", 24, close_ok=True)
         shared = shared_names([r for r in rows])
         results: List[Dict[str, Any]] = []
         for r in rows:
             ready = bool(r.get("in_library"))
             is_show = r.get("media_type") == "tv"
+            href = f"/nl/{'show' if is_show else 'title'}/{r['id']}" if ready else None
+            if href and is_show and season:
+                href += f"?season={season}"
             results.append({
                 "kind": "show" if is_show else "movie",
                 "id": r["id"],
+                "close_match": bool(r.get("close_match")),
+                "season": season if is_show else None,
                 "title": with_year(r["title"], r.get("release_year"),
                                    ((r.get("media_type") or ""), (r.get("title") or "").strip().lower()) in shared),
                 "year": r.get("release_year"),
                 "poster_url": r.get("poster_url"),
                 "ready": ready,
                 "label": "Ready" if ready else "Not in library yet",
-                "href": f"/nl/{'show' if is_show else 'title'}/{r['id']}" if ready else None,
+                "href": href,
                 "download_href": None if ready else get_href(r["id"]),
             })
-        results.sort(key=lambda x: not x["ready"])  # stable: relevance is kept inside each group
-        episodes = self._search_episodes(query)
+        # Stable: relevance is kept inside each group. When a season was asked for, shows come before films.
+        results.sort(key=lambda x: (bool(season) and x["kind"] != "show", not x["ready"]))
+        episodes = self._search_episodes(query) if not season else []
         # Episodes sit after the ready titles and before the ones we do not have.
         ready_count = sum(1 for r in results if r["ready"])
         merged = results[:ready_count] + episodes + results[ready_count:]

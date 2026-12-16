@@ -689,6 +689,10 @@
     var saved = Number(lsGet("nl.season." + itemId));
     if (s.seasons.some(function (x) { return x.number === saved; }) && !s.next_up) { start = saved; }
     if (s.next_up) { start = s.next_up.season; }
+    // A search for "scrubs season 2" opens on that season (?season=2).
+    var askedMatch = /[?&]season=(\d+)/.exec(window.location.search);
+    var asked = askedMatch ? Number(askedMatch[1]) : -1;
+    if (s.seasons.some(function (x) { return x.number === asked; })) { start = asked; }
     showSeason(start);
     root.hidden = false;
     setStatus("");
@@ -724,7 +728,8 @@
     if (ready) { art.appendChild(detailsChip()); }
     a.appendChild(art);
     a.appendChild(el("div", "tv-name", r.title));
-    var sub = r.kind === "episode" ? r.subtitle : [r.kind === "show" ? "Show" : "Movie", r.year].filter(Boolean).join(" · ");
+    var sub = r.kind === "episode" ? r.subtitle
+      : [r.kind === "show" ? "Show" : "Movie", r.year, r.season ? "Season " + r.season : ""].filter(Boolean).join(" · ");
     a.appendChild(el("div", "tv-meta", sub));
     a.setAttribute("aria-label", r.title + ", " + r.label + (getIt ? ", open Get it to download" : ""));
     li.appendChild(a);
@@ -745,7 +750,8 @@
         hint.textContent = "Nothing matches that.";
         return;
       }
-      hint.textContent = "";
+      // Nothing matched the spelling exactly: say these are the closest titles.
+      hint.textContent = results.every(function (r) { return r.close_match; }) ? "No exact match. Closest titles:" : "";
       for (var i = 0; i < results.length; i += SEARCH_PER_ROW) {
         var ul = el("ul", "tv-row tv-row-grid");
         ul.setAttribute("data-nl-row", "results-" + (i / SEARCH_PER_ROW));
