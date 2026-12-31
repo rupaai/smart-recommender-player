@@ -150,6 +150,7 @@ menu) showing whether it plays the original, the decoder, dropped frames, buffer
 | "Can't reach the movie server. Is the server on?" | the server or Jellyfin is down |
 | a "Play a converted copy" button | Jellyfin can't send the original to this screen; the reason is on the card |
 | a subtitle stuck on "(loading)" | a picture subtitle file on the TV (see above) |
+| "The subtitles are still loading" in a browser | the first time, Jellyfin reads the whole file to pull a subtitle out (minutes for a big one). The film plays on and the subtitle appears by itself (`fetchSubtitle` in `static/nl/player-core.js`) |
 | stutter on a huge file | check Playback info: buffer and bandwidth |
 | dropped frames keep climbing with a full buffer | the TV can't decode this copy (4K H.264, or 60 fps); get another copy (4K HEVC or 1080p) |
 | subtitles too low or too high | Position steps: TV `subtitleLift()` in tv-app `PlaybackLogic.kt` (11%, 15%, 19% of the screen height); web `CUE_LINES` in `static/nl/player-core.js` (2, 3, 4 lines up) |
