@@ -1560,6 +1560,10 @@
     if (S.retry) { S.retry(); }
   });
 
+  // The film plays on while the server is still pulling the subtitle out of the file (minutes for a big one).
+  player.on("subtitlewait", function () { toast("The subtitles are still loading. They’ll appear by themselves.", 6000); });
+  player.on("subtitlefailed", function () { toast("The subtitles couldn’t be loaded. Try another one, or Find subtitles.", 6000); });
+
   player.on("error", function (e) {
     bufferSpinner.clear();
     if (S.switching || !S.stream) { return; }

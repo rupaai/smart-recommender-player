@@ -357,6 +357,8 @@ def test_js_behaviour():
         return
     out = subprocess.run([node, os.path.join(ROOT, "tests", "js", "nl_subtitles_core_check.js")], capture_output=True, text=True, timeout=60)
     check("delay, cue look, TV adapter and the +0.75 s label all behave", out.returncode == 0, (out.stdout + out.stderr)[-800:])
+    out = subprocess.run([node, os.path.join(ROOT, "tests", "js", "nl_subtitle_wait_check.js")], capture_output=True, text=True, timeout=60)
+    check("the film never waits for a subtitle file", out.returncode == 0, (out.stdout + out.stderr)[-800:])
 
 
 if __name__ == "__main__":

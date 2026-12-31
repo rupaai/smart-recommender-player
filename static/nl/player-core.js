@@ -15,6 +15,7 @@
  *   p.toggleFullscreen(containerElement); p.isFullscreen
  *   p.on("play"|"pause"|"timeupdate"|"ended"|"waiting"|"playing"|"loadedmetadata"|"seeking"|"seeked"
  *        |"volumechange"|"fullscreenchange"|"error", fn);
+ *   p.on("subtitlewait"|"subtitlefailed", fn);       // web: the chosen subtitle is still being fetched / never came
  *   p.destroy();
  *
  *   NLPlayerCore.capabilities(videoEl?) -> {video:[], audio:[], hls:[]}  codecs this browser can decode
@@ -99,6 +100,12 @@
     };
   }
 
+  // Subtitle files (web). The first time a subtitle inside a video is asked for, Jellyfin reads the whole file to pull
+  // it out: minutes for a big one, and our proxy answers 502 meanwhile. Keep asking for a while, then give up.
+  var SUB_NOTE_MS = 3000;
+  var SUB_RETRY_MS = 5000;
+  var SUB_GIVE_UP_MS = 15 * 60 * 1000;
+
   function createWeb(video) {
     var hls = null;
     var listeners = {};
@@ -106,6 +113,8 @@
     var docHandlers = [];
     var pendingStart = 0;
     var trackEls = {};
+    var subFiles = {};        // subtitle url -> {blob, busy, failed, since}: see fetchSubtitle
+    var gone = false;
     var shownId = null;       // id of the text track being shown
     var subDelay = 0;         // seconds added to every cue of the shown track (P16)
     var cueLevel = 0;         // 0 normal, 1 raised, 2 high (P15)
@@ -183,7 +192,7 @@
       Object.keys(trackEls).forEach(function (key) {
         var el = trackEls[key];
         if (!el.track) { return; }
-        var want = (shownId !== null && String(shownId) === key) ? "showing" : "disabled";
+        var want = (shownId !== null && String(shownId) === key && el.src) ? "showing" : "disabled";
         if (el.track.mode !== want) { el.track.mode = want; }
       });
     }
@@ -191,6 +200,54 @@
       video.textTracks.addEventListener("change", function () {
         if (Date.now() < enforceUntil) { applyModes(); }
       });
+    }
+    // A browser does not start a video while a subtitle that is switched on is still loading, and hls.js then "nudges"
+    // the waiting video every 2 seconds: the film seemed to rewind forever (Harry Potter, 2026-12-30). So the page
+    // fetches the file itself and hands it to the browser only when it is here; the film never waits for it.
+    function shownUrl() {
+      var el = shownId === null ? null : trackEls[String(shownId)];
+      return el ? el._nlUrl : null;
+    }
+    function attachSubtitle(url) {
+      var file = subFiles[url];
+      if (gone || !file || !file.blob || shownUrl() !== url) { return; }
+      var el = trackEls[String(shownId)];
+      if (!el.src) { el.src = file.blob; }
+      enforceUntil = Date.now() + 1500;
+      applyModes();
+      tune(el.track);
+    }
+    function fetchSubtitle(url) {
+      var file = subFiles[url] = subFiles[url] || {};
+      if (file.blob) { attachSubtitle(url); return; }
+      if (file.busy) { return; }
+      file.busy = true;
+      file.since = Date.now();
+      setTimeout(function () {
+        if (!gone && file.busy && shownUrl() === url) { emit("subtitlewait"); }
+      }, SUB_NOTE_MS);
+      function failed() {
+        file.busy = false;
+        if (!gone && shownUrl() === url) { emit("subtitlefailed"); }
+      }
+      (function ask() {
+        // Switched off or to another one meanwhile: stop asking (choosing it again starts over).
+        if (gone || shownUrl() !== url) { file.busy = false; return; }
+        global.fetch(url, { credentials: "same-origin" }).then(function (r) {
+          if (r.ok) { return r.blob(); }
+          var err = new Error("HTTP " + r.status);
+          err.final = r.status < 500;
+          throw err;
+        }).then(function (body) {
+          file.busy = false;
+          if (gone) { return; }
+          file.blob = URL.createObjectURL(new Blob([body], { type: "text/vtt" }));
+          attachSubtitle(url);
+        }).catch(function (err) {
+          if (err && err.final || Date.now() - file.since > SUB_GIVE_UP_MS) { failed(); return; }
+          setTimeout(ask, SUB_RETRY_MS);
+        });
+      })();
     }
     function shownTrack() {
       var el = shownId === null ? null : trackEls[String(shownId)];
@@ -295,7 +352,7 @@
           el.kind = "subtitles";
           el.label = t.label || "";
           if (t.language) { el.srclang = t.language.slice(0, 3); }
-          el.src = t.url;
+          el._nlUrl = t.url;   // el.src is set once the file is here (fetchSubtitle)
           // The cues arrive after the track is first shown: shift/position them then.
           el.addEventListener("load", function () { if (shownId !== null && String(shownId) === String(t.id)) { tune(el.track); } });
           video.appendChild(el);
@@ -308,7 +365,7 @@
         shownId = id === null || id === undefined ? null : id;
         enforceUntil = Date.now() + 1500;
         applyModes();
-        tune(shownTrack());
+        if (shownUrl()) { fetchSubtitle(shownUrl()); }
       },
       canStyleSubtitles: true,
       canDelaySubtitles: true,
@@ -355,8 +412,11 @@
         (listeners[name] = listeners[name] || []).push(fn);
       },
       destroy: function () {
+        gone = true;
         teardownHls();
         clearTextTracks();
+        Object.keys(subFiles).forEach(function (u) { if (subFiles[u].blob) { URL.revokeObjectURL(subFiles[u].blob); } });
+        subFiles = {};
         domHandlers.forEach(function (p) { video.removeEventListener(p[0], p[1]); });
         docHandlers.forEach(function (p) { document.removeEventListener(p[0], p[1]); });
         domHandlers = [];
