@@ -32,7 +32,14 @@ function makeEnv() {
   video.load = () => {};
   video.removeAttribute = () => {};
   const document = { createElement: makeEl, head: makeEl("head"), addEventListener() {}, removeEventListener() {} };
-  const window = { document, location: { origin: "http://x" } };
+  // The page fetches a chosen subtitle file itself and then shows it (nl_subtitle_wait_check.js tests the waiting);
+  // here every file arrives at once.
+  const now = (value) => ({ then: (fn) => { const v = fn(value); return v && v.then ? v : now(v); }, catch: () => now(value) });
+  const window = {
+    document, location: { origin: "http://x" }, setTimeout() {}, Blob: class {},
+    URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+    fetch: () => now({ ok: true, status: 200, blob: () => now("WEBVTT") })
+  };
   window.window = window;
   return { window, document, video, styleEls };
 }
